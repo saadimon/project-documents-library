@@ -1,0 +1,407 @@
+import { now, transaction } from "../db/index.js";
+import { all, one, run } from "../db/query.js";
+import {
+  getDummyHash,
+  hashPassword,
+  hashSecret,
+  newId,
+  newSecret,
+  verifyPassword,
+} from "../lib/crypto.js";
+import { AppError, badRequest, conflict, forbidden, notFound, unauthorized } from "../lib/errors.js";
+import { audit } from "./audit.js";
+import { publicUser, type Actor, type Ctx, type UserRole, type UserRow } from "./context.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function assertPasswordPolicy(password: string): void {
+  if (password.length < 10) throw badRequest("Password must be at least 10 characters");
+  if (password.length > 256) throw badRequest("Password must be at most 256 characters");
+}
+
+export function requireAdmin(actor: Actor): void {
+  if (actor.user.role !== "admin") throw forbidden("Only workspace admins can do that");
+}
+
+export function requireWritable(actor: Actor): void {
+  if (actor.readOnly) throw forbidden("This API token is read-only");
+}
+
+export function userCount(ctx: Ctx): number {
+  return one<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM users")!.n;
+}
+
+// ---------------------------------------------------------------- registration
+
+interface InviteRow {
+  id: string;
+  token_hash: string;
+  email: string | null;
+  role: UserRole;
+  created_by: string;
+  expires_at: string;
+  used_at: string | null;
+  created_at: string;
+}
+
+/**
+ * The first user to register becomes the workspace admin and needs no invite.
+ * Everyone after that needs a valid invite token.
+ */
+export async function register(
+  ctx: Ctx,
+  input: { email: string; name: string; password: string; inviteToken?: string | undefined },
+) {
+  assertPasswordPolicy(input.password);
+  const passwordHash = await hashPassword(input.password);
+  const email = input.email.trim();
+
+  const user = transaction(ctx.db, () => {
+    const first = userCount(ctx) === 0;
+    let role: UserRole = "admin";
+    let invite: InviteRow | undefined;
+    if (!first) {
+      if (!input.inviteToken) throw forbidden("Registration requires an invite");
+      invite = one<InviteRow>(
+        ctx.db,
+        "SELECT * FROM invites WHERE token_hash = ?",
+        hashSecret(input.inviteToken),
+      );
+      if (!invite || invite.used_at || invite.expires_at < now()) {
+        throw forbidden("This invite is invalid, expired or already used");
+      }
+      if (invite.email && invite.email.toLowerCase() !== email.toLowerCase()) {
+        throw forbidden("This invite was issued for a different email address");
+      }
+      role = invite.role;
+    }
+    if (one(ctx.db, "SELECT 1 FROM users WHERE email = ?", email)) {
+      throw conflict("An account with this email already exists");
+    }
+    const row: UserRow = {
+      id: newId(),
+      email,
+      name: input.name.trim(),
+      password_hash: passwordHash,
+      role,
+      disabled: 0,
+      created_at: now(),
+    };
+    run(
+      ctx.db,
+      `INSERT INTO users (id, email, name, password_hash, role, disabled, created_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?)`,
+      row.id,
+      row.email,
+      row.name,
+      row.password_hash,
+      row.role,
+      row.created_at,
+    );
+    if (invite) {
+      run(ctx.db, "UPDATE invites SET used_at = ?, used_by = ? WHERE id = ?", now(), row.id, invite.id);
+    }
+    audit(ctx, { user: row }, "user.register", "user", row.id, {
+      role,
+      viaInvite: invite?.id ?? null,
+    });
+    return row;
+  });
+  return publicUser(user);
+}
+
+// --------------------------------------------------------------------- sessions
+
+export async function login(ctx: Ctx, email: string, password: string) {
+  const user = one<UserRow>(ctx.db, "SELECT * FROM users WHERE email = ?", email.trim());
+  // Always run a hash comparison so response time does not reveal whether the email exists.
+  const ok = await verifyPassword(password, user?.password_hash ?? (await getDummyHash()));
+  if (!user || !ok) throw unauthorized("Invalid email or password");
+  if (user.disabled) throw forbidden("This account is disabled");
+  const token = createSession(ctx, user.id);
+  audit(ctx, { user }, "user.login", "user", user.id);
+  return { token, user: publicUser(user) };
+}
+
+export function createSession(ctx: Ctx, userId: string): { value: string; expiresAt: Date } {
+  const value = newSecret("cas");
+  const expiresAt = new Date(Date.now() + ctx.config.sessionTtlDays * DAY_MS);
+  run(
+    ctx.db,
+    "INSERT INTO sessions (id_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+    hashSecret(value),
+    userId,
+    expiresAt.toISOString(),
+    now(),
+  );
+  return { value, expiresAt };
+}
+
+export function authenticateSession(ctx: Ctx, value: string): Actor | null {
+  const row = one<UserRow & { expires_at: string }>(
+    ctx.db,
+    `SELECT u.*, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.id_hash = ?`,
+    hashSecret(value),
+  );
+  if (!row) return null;
+  if (row.expires_at < now() || row.disabled) {
+    run(ctx.db, "DELETE FROM sessions WHERE id_hash = ?", hashSecret(value));
+    return null;
+  }
+  const { expires_at: _, ...user } = row;
+  return { user, via: "session", readOnly: false };
+}
+
+export function destroySession(ctx: Ctx, value: string): void {
+  run(ctx.db, "DELETE FROM sessions WHERE id_hash = ?", hashSecret(value));
+}
+
+export function purgeExpiredSessions(ctx: Ctx): number {
+  return run(ctx.db, "DELETE FROM sessions WHERE expires_at < ?", now()).changes;
+}
+
+export async function changePassword(
+  ctx: Ctx,
+  actor: Actor,
+  current: string,
+  next: string,
+  keepSession?: string,
+) {
+  requireWritable(actor);
+  if (actor.via !== "session") throw forbidden("Passwords can only be changed from a signed-in session");
+  if (!(await verifyPassword(current, actor.user.password_hash))) {
+    throw new AppError(400, "invalid_password", "Current password is incorrect");
+  }
+  assertPasswordPolicy(next);
+  const hash = await hashPassword(next);
+  transaction(ctx.db, () => {
+    run(ctx.db, "UPDATE users SET password_hash = ? WHERE id = ?", hash, actor.user.id);
+    // Sign out every other session.
+    run(
+      ctx.db,
+      "DELETE FROM sessions WHERE user_id = ? AND id_hash != ?",
+      actor.user.id,
+      keepSession ? hashSecret(keepSession) : "",
+    );
+    audit(ctx, actor, "user.password_change", "user", actor.user.id);
+  });
+}
+
+// ------------------------------------------------------------------- API tokens
+
+interface TokenRow {
+  id: string;
+  user_id: string;
+  name: string;
+  token_hash: string;
+  prefix: string;
+  read_only: number;
+  last_used_at: string | null;
+  created_at: string;
+  revoked_at: string | null;
+}
+
+function publicToken(t: TokenRow) {
+  return {
+    id: t.id,
+    name: t.name,
+    prefix: t.prefix,
+    readOnly: t.read_only === 1,
+    lastUsedAt: t.last_used_at,
+    createdAt: t.created_at,
+  };
+}
+
+export function createToken(ctx: Ctx, actor: Actor, name: string, readOnly: boolean) {
+  requireWritable(actor);
+  // A token can never grant more than the token that created it.
+  if (actor.via === "token") throw forbidden("API tokens cannot create other tokens");
+  const value = newSecret("cac");
+  const row: TokenRow = {
+    id: newId(),
+    user_id: actor.user.id,
+    name: name.trim(),
+    token_hash: hashSecret(value),
+    prefix: value.slice(0, 10),
+    read_only: readOnly ? 1 : 0,
+    last_used_at: null,
+    created_at: now(),
+    revoked_at: null,
+  };
+  run(
+    ctx.db,
+    `INSERT INTO api_tokens (id, user_id, name, token_hash, prefix, read_only, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    row.id,
+    row.user_id,
+    row.name,
+    row.token_hash,
+    row.prefix,
+    row.read_only,
+    row.created_at,
+  );
+  audit(ctx, actor, "token.create", "api_token", row.id, { name: row.name, readOnly });
+  return { ...publicToken(row), token: value };
+}
+
+export function listTokens(ctx: Ctx, actor: Actor) {
+  return all<TokenRow>(
+    ctx.db,
+    "SELECT * FROM api_tokens WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC",
+    actor.user.id,
+  ).map(publicToken);
+}
+
+export function revokeToken(ctx: Ctx, actor: Actor, tokenId: string): void {
+  requireWritable(actor);
+  const { changes } = run(
+    ctx.db,
+    "UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+    now(),
+    tokenId,
+    actor.user.id,
+  );
+  if (!changes) throw notFound("Token");
+  audit(ctx, actor, "token.revoke", "api_token", tokenId);
+}
+
+export function authenticateToken(ctx: Ctx, value: string): Actor | null {
+  const row = one<UserRow & { token_id: string; read_only: number; last_used_at: string | null }>(
+    ctx.db,
+    `SELECT u.*, t.id AS token_id, t.read_only, t.last_used_at
+     FROM api_tokens t JOIN users u ON u.id = t.user_id
+     WHERE t.token_hash = ? AND t.revoked_at IS NULL`,
+    hashSecret(value),
+  );
+  if (!row || row.disabled) return null;
+  const { token_id, read_only, last_used_at, ...user } = row;
+  // Record usage at most once a minute to avoid a write per request.
+  if (!last_used_at || Date.now() - Date.parse(last_used_at) > 60_000) {
+    run(ctx.db, "UPDATE api_tokens SET last_used_at = ? WHERE id = ?", now(), token_id);
+  }
+  return { user, via: "token", readOnly: read_only === 1, tokenId: token_id };
+}
+
+// ---------------------------------------------------------------------- invites
+
+function publicInvite(i: InviteRow) {
+  return {
+    id: i.id,
+    email: i.email,
+    role: i.role,
+    createdBy: i.created_by,
+    expiresAt: i.expires_at,
+    usedAt: i.used_at,
+    createdAt: i.created_at,
+  };
+}
+
+export function createInvite(ctx: Ctx, actor: Actor, input: { email?: string | undefined; role: UserRole }) {
+  requireAdmin(actor);
+  requireWritable(actor);
+  const value = newSecret("cai");
+  const row: InviteRow = {
+    id: newId(),
+    token_hash: hashSecret(value),
+    email: input.email?.trim() || null,
+    role: input.role,
+    created_by: actor.user.id,
+    expires_at: new Date(Date.now() + ctx.config.inviteTtlDays * DAY_MS).toISOString(),
+    used_at: null,
+    created_at: now(),
+  };
+  run(
+    ctx.db,
+    `INSERT INTO invites (id, token_hash, email, role, created_by, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    row.id,
+    row.token_hash,
+    row.email,
+    row.role,
+    row.created_by,
+    row.expires_at,
+    row.created_at,
+  );
+  audit(ctx, actor, "invite.create", "invite", row.id, { email: row.email, role: row.role });
+  return {
+    ...publicInvite(row),
+    token: value,
+    url: `${ctx.config.baseUrl}/register?invite=${encodeURIComponent(value)}`,
+  };
+}
+
+export function listInvites(ctx: Ctx, actor: Actor) {
+  requireAdmin(actor);
+  return all<InviteRow>(
+    ctx.db,
+    "SELECT * FROM invites WHERE used_at IS NULL AND expires_at > ? ORDER BY created_at DESC",
+    now(),
+  ).map(publicInvite);
+}
+
+export function revokeInvite(ctx: Ctx, actor: Actor, inviteId: string): void {
+  requireAdmin(actor);
+  requireWritable(actor);
+  const { changes } = run(ctx.db, "DELETE FROM invites WHERE id = ? AND used_at IS NULL", inviteId);
+  if (!changes) throw notFound("Invite");
+  audit(ctx, actor, "invite.revoke", "invite", inviteId);
+}
+
+// ------------------------------------------------------------- user management
+
+export function listUsers(ctx: Ctx, actor: Actor) {
+  requireAdmin(actor);
+  return all<UserRow>(ctx.db, "SELECT * FROM users ORDER BY created_at").map(publicUser);
+}
+
+/** Directory of active users, so members can add colleagues to their projects. */
+export function userDirectory(ctx: Ctx) {
+  return all<UserRow>(ctx.db, "SELECT * FROM users WHERE disabled = 0 ORDER BY name").map((u) => ({
+    id: u.id,
+    email: u.email,
+    name: u.name,
+  }));
+}
+
+export function updateUser(
+  ctx: Ctx,
+  actor: Actor,
+  userId: string,
+  patch: { name?: string | undefined; role?: UserRole | undefined; disabled?: boolean | undefined },
+) {
+  const self = actor.user.id === userId;
+  if (!self || patch.role !== undefined || patch.disabled !== undefined) requireAdmin(actor);
+  requireWritable(actor);
+  return transaction(ctx.db, () => {
+    const user = one<UserRow>(ctx.db, "SELECT * FROM users WHERE id = ?", userId);
+    if (!user) throw notFound("User");
+    const demoting = patch.role === "member" && user.role === "admin";
+    const disabling = patch.disabled === true && !user.disabled && user.role === "admin";
+    if (demoting || disabling) {
+      const admins = one<{ n: number }>(
+        ctx.db,
+        "SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND disabled = 0",
+      )!.n;
+      if (admins <= 1) throw conflict("The workspace must keep at least one active admin");
+    }
+    const next = {
+      name: patch.name?.trim() ?? user.name,
+      role: patch.role ?? user.role,
+      disabled: patch.disabled === undefined ? user.disabled : patch.disabled ? 1 : 0,
+    };
+    run(
+      ctx.db,
+      "UPDATE users SET name = ?, role = ?, disabled = ? WHERE id = ?",
+      next.name,
+      next.role,
+      next.disabled,
+      userId,
+    );
+    if (next.disabled) {
+      run(ctx.db, "DELETE FROM sessions WHERE user_id = ?", userId);
+    }
+    audit(ctx, actor, "user.update", "user", userId, patch);
+    return publicUser({ ...user, ...next });
+  });
+}

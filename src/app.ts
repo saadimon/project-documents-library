@@ -1,0 +1,65 @@
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { secureHeaders } from "hono/secure-headers";
+import { AppError, notFound, tooLarge } from "./lib/errors.js";
+import { adminRoutes } from "./http/routes/admin.js";
+import { authRoutes } from "./http/routes/auth.js";
+import { projectRoutes } from "./http/routes/projects.js";
+import { workspaceRoutes } from "./http/routes/workspace.js";
+import { authenticate, requireAuth } from "./http/middleware.js";
+import type { Env } from "./http/env.js";
+import type { Ctx } from "./services/context.js";
+
+export function createApp(ctx: Ctx) {
+  const app = new Hono<Env>();
+
+  app.use(secureHeaders({ crossOriginResourcePolicy: "same-origin" }));
+  // Default CSP, unless the route set a stricter one (artifact content sets a sandbox).
+  app.use(async (c, next) => {
+    await next();
+    if (!c.res.headers.has("content-security-policy")) {
+      c.res.headers.set("content-security-policy", "default-src 'self'; frame-ancestors 'none'");
+    }
+  });
+
+  app.get("/healthz", (c) => {
+    ctx.db.prepare("SELECT 1").get();
+    return c.json({ ok: true });
+  });
+
+  const api = new Hono<Env>();
+  // Base64 content inflates by 4/3; leave headroom for the JSON envelope.
+  api.use(
+    bodyLimit({
+      maxSize: Math.ceil(ctx.config.maxArtifactBytes * 1.4) + 64 * 1024,
+      onError: () => {
+        throw tooLarge("Request body is too large");
+      },
+    }),
+  );
+  api.use(authenticate(ctx));
+  api.route("/auth", authRoutes(ctx));
+  api.use(requireAuth);
+  api.route("/admin", adminRoutes(ctx));
+  api.route("/projects", projectRoutes(ctx));
+  api.route("/", workspaceRoutes(ctx));
+
+  app.route("/api", api);
+
+  app.notFound(() => {
+    throw notFound("Route");
+  });
+
+  app.onError((err, c) => {
+    if (err instanceof AppError) {
+      return c.json(
+        { error: { code: err.code, message: err.message, ...(err.details ? { details: err.details } : {}) } },
+        err.status,
+      );
+    }
+    console.error(err);
+    return c.json({ error: { code: "internal", message: "Internal server error" } }, 500);
+  });
+
+  return app;
+}

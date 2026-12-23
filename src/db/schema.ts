@@ -1,0 +1,135 @@
+/**
+ * Ordered migrations. Each entry runs once; PRAGMA user_version records how many
+ * have been applied. Never edit a migration that has shipped — append a new one.
+ */
+export const migrations: string[] = [
+  /* 1: initial schema */ `
+  CREATE TABLE users (
+    id            TEXT PRIMARY KEY,
+    email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name          TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role          TEXT NOT NULL CHECK (role IN ('admin', 'member')),
+    disabled      INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL
+  );
+
+  CREATE TABLE sessions (
+    id_hash    TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX sessions_user ON sessions(user_id);
+
+  CREATE TABLE api_tokens (
+    id           TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name         TEXT NOT NULL,
+    token_hash   TEXT NOT NULL UNIQUE,
+    prefix       TEXT NOT NULL,
+    read_only    INTEGER NOT NULL DEFAULT 0,
+    last_used_at TEXT,
+    created_at   TEXT NOT NULL,
+    revoked_at   TEXT
+  );
+  CREATE INDEX api_tokens_user ON api_tokens(user_id);
+
+  CREATE TABLE invites (
+    id         TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    email      TEXT COLLATE NOCASE,
+    role       TEXT NOT NULL CHECK (role IN ('admin', 'member')),
+    created_by TEXT NOT NULL REFERENCES users(id),
+    expires_at TEXT NOT NULL,
+    used_at    TEXT,
+    used_by    TEXT REFERENCES users(id),
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE projects (
+    id          TEXT PRIMARY KEY,
+    slug        TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    visibility  TEXT NOT NULL CHECK (visibility IN ('private', 'workspace')),
+    created_by  TEXT NOT NULL REFERENCES users(id),
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    archived_at TEXT
+  );
+
+  CREATE TABLE project_members (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role       TEXT NOT NULL CHECK (role IN ('owner', 'editor', 'viewer')),
+    added_at   TEXT NOT NULL,
+    PRIMARY KEY (project_id, user_id)
+  );
+  CREATE INDEX project_members_user ON project_members(user_id);
+
+  CREATE TABLE artifacts (
+    id             TEXT PRIMARY KEY,
+    project_id     TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    slug           TEXT NOT NULL,
+    title          TEXT NOT NULL,
+    type           TEXT NOT NULL,
+    description    TEXT NOT NULL DEFAULT '',
+    source_url     TEXT,
+    latest_version INTEGER NOT NULL,
+    created_by     TEXT NOT NULL REFERENCES users(id),
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    deleted_at     TEXT,
+    UNIQUE (project_id, slug)
+  );
+  CREATE INDEX artifacts_project ON artifacts(project_id, updated_at);
+
+  CREATE TABLE artifact_versions (
+    id          TEXT PRIMARY KEY,
+    artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    version     INTEGER NOT NULL,
+    blob_hash   TEXT NOT NULL,
+    size        INTEGER NOT NULL,
+    mime_type   TEXT NOT NULL,
+    filename    TEXT,
+    message     TEXT NOT NULL DEFAULT '',
+    created_by  TEXT NOT NULL REFERENCES users(id),
+    created_at  TEXT NOT NULL,
+    UNIQUE (artifact_id, version)
+  );
+
+  CREATE TABLE tags (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE artifact_tags (
+    artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    tag_id      TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (artifact_id, tag_id)
+  );
+  CREATE INDEX artifact_tags_tag ON artifact_tags(tag_id);
+
+  CREATE TABLE audit_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     TEXT REFERENCES users(id) ON DELETE SET NULL,
+    action      TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id   TEXT,
+    details     TEXT NOT NULL DEFAULT '{}',
+    created_at  TEXT NOT NULL
+  );
+  CREATE INDEX audit_log_created ON audit_log(created_at);
+
+  -- Full-text index over the latest version of each artifact.
+  CREATE VIRTUAL TABLE artifacts_fts USING fts5(
+    artifact_id UNINDEXED,
+    title,
+    description,
+    content,
+    tokenize = 'porter unicode61'
+  );
+  `,
+];
