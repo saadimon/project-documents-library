@@ -127,8 +127,10 @@ function Tokens() {
             <code>{created.token}</code>
             <CopyButton text={created.token} />
           </div>
-          <p className="muted small">Try it:</p>
-          <pre className="code-view code-snippet">{`curl -H "Authorization: Bearer ${created.token}" ${location.origin}/api/projects`}</pre>
+          <p className="muted small">Connect Claude Code through MCP:</p>
+          <pre className="code-view code-snippet">{`claude mcp add --transport http artifacts ${location.origin}/mcp --header "Authorization: Bearer ${created.token}"`}</pre>
+          <p className="muted small">Or use the CLI or the API:</p>
+          <pre className="code-view code-snippet">{`echo ${created.token} | cac login --url ${location.origin}\ncurl -H "Authorization: Bearer ${created.token}" ${location.origin}/api/projects`}</pre>
           <Button size="sm" variant="ghost" onClick={() => setCreated(null)}>
             Done
           </Button>

@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "dev:api": "tsx watch --env-file-if-exists=.env src/server.ts",
-    "dev:web": "vite --config web/vite.config.ts"
+    "dev:web": "vite --config web/vite.config.ts",
+    "cli": "tsx src/cli.ts"
   },
   "license": "UNLICENSED",
   "type": "module",
@@ -38,5 +39,8 @@
   "private": true,
   "engines": {
     "node": ">=24"
+  },
+  "bin": {
+    "cac": "dist/cli.js"
   }
 }

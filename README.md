@@ -3,7 +3,7 @@
 A self-hosted library for the artifacts Claude generates (HTML pages, React components,
 Markdown, diagrams, SVGs, code), organized by project, versioned, tagged and searchable.
 
-**Status: phase 2 (core API + web UI).** The MCP server, CLI and Docker image come in later phases.
+**Status: phase 3 (core API, web UI, MCP server and CLI).** The Docker image comes next.
 
 ## Run it
 
@@ -47,6 +47,50 @@ Artifacts are code written for someone else's browser tab, so they're treated as
 
 React previews need those CDNs to be reachable from the viewer's browser. Imports of app-local files
 (`@/components/...`) can't be resolved and show a clear error instead.
+
+## MCP server
+
+Claude can save and find artifacts itself through the MCP server at `/mcp` (Streamable HTTP, JSON responses, no
+sessions). Create an API token in **Settings → API tokens**, then add it to Claude Code:
+
+```sh
+claude mcp add --transport http artifacts http://localhost:8080/mcp --header "Authorization: Bearer cac_…"
+```
+
+Any MCP client that can send a bearer header works the same way. A read-only token gives Claude search and read
+access only. Requests that carry an `Origin` header must come from the app's own origin.
+
+| Tool | Does |
+|---|---|
+| `list_projects` | Projects you can see, with your role and artifact counts |
+| `create_project` | New project `{ name, slug?, description?, visibility? }` |
+| `save_artifact` | Save content to a project. With `slug`, adds a version (or creates it at that slug); identical content records nothing |
+| `search_artifacts` | Full-text search with project, tag and type filters; matches are marked «like this» |
+| `get_artifact` | Content and metadata by reference (`project/slug` or `project/slug@v3`); text only, binary returns metadata |
+| `tag_artifact` | Add and remove tags |
+| `list_tags` | Tag vocabulary with counts |
+
+Claude.ai's remote connectors need OAuth, which this server doesn't offer yet; use Claude Code or another client
+that accepts a bearer header.
+
+## CLI
+
+`cac` talks to the REST API with an API token. After `npm run build`, run it as `node dist/cli.js`, or `npm link`
+to put `cac` on your PATH.
+
+```sh
+echo cac_… | cac login --url http://localhost:8080   # checks the token, saves ~/.config/claude-artifact-compiler/config.json (mode 600)
+cac projects
+cac save billing ./invoice-mock.html --tag status:draft      # create billing/invoice-mock@v1
+cac save billing/invoice-mock ./invoice-mock.html -m "Fix totals"   # add v2
+cac import billing ./artifacts --tag imported                 # every file; slug from its path; unchanged files skipped
+cac search invoice --tag status:draft
+cac get billing/invoice-mock@v1 -o old.html
+cac tags
+```
+
+Every command takes `--json`. `CAC_URL` and `CAC_TOKEN` override the saved login, which suits CI. Files that
+aren't valid UTF-8 are uploaded as base64.
 
 ## Concepts
 

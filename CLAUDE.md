@@ -22,6 +22,8 @@ Run `npm run typecheck` and `npm test` before calling a change done.
 |---|---|
 | `src/services/` | All business rules: access checks, invariants, read-only tokens, audit |
 | `src/http/` | REST adapter: zod validation → service call → JSON response |
+| `src/mcp/` | MCP adapter at `/mcp`: hand-rolled stateless Streamable HTTP (`server.ts`), tool definitions (`tools.ts`) |
+| `src/cli.ts` | `cac` CLI: a remote client of the REST API (fetch + `util.parseArgs`), never imports services |
 | `src/preview/` | Preview server for the separate origin, and signed preview links |
 | `src/db/` | SQLite connection, append-only migrations (`schema.ts`), query helpers |
 | `src/storage/blobs.ts` | Content-addressed artifact file store |
