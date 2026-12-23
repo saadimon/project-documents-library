@@ -66,8 +66,8 @@ function Password() {
       <Field label="Current password">
         {(id) => <input id={id} className="input" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />}
       </Field>
-      <Field label="New password" hint="At least 10 characters. Changing it signs you out everywhere else.">
-        {(id) => <input id={id} className="input" type="password" autoComplete="new-password" minLength={10} value={next} onChange={(e) => setNext(e.target.value)} required />}
+      <Field label="New password" hint="At least 8 characters. Changing it signs you out everywhere else.">
+        {(id) => <input id={id} className="input" type="password" autoComplete="new-password" minLength={8} value={next} onChange={(e) => setNext(e.target.value)} required />}
       </Field>
       <ErrorBox error={change.error} />
       <div className="form-actions">

@@ -92,8 +92,8 @@ function RegisterForm({ inviteToken, submitLabel }: { inviteToken?: string; subm
       <Field label="Email">
         {(id) => <input id={id} className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />}
       </Field>
-      <Field label="Password" hint="At least 10 characters.">
-        {(id) => <input id={id} className="input" type="password" autoComplete="new-password" required minLength={10} value={password} onChange={(e) => setPassword(e.target.value)} />}
+      <Field label="Password" hint="At least 8 characters.">
+        {(id) => <input id={id} className="input" type="password" autoComplete="new-password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} />}
       </Field>
       <ErrorBox error={register.error} />
       <Button variant="primary" type="submit" busy={register.isPending} className="btn-block">

@@ -14,8 +14,12 @@ import { publicUser, type Actor, type Ctx, type UserRole, type UserRow } from ".
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+export const MIN_PASSWORD_LENGTH = 8;
+
 export function assertPasswordPolicy(password: string): void {
-  if (password.length < 10) throw badRequest("Password must be at least 10 characters");
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    throw badRequest(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+  }
   if (password.length > 256) throw badRequest("Password must be at most 256 characters");
 }
 
