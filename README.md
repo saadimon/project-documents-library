@@ -3,7 +3,7 @@
 A self-hosted library for the artifacts Claude generates (HTML pages, React components,
 Markdown, diagrams, SVGs, code), organized by project, versioned, tagged and searchable.
 
-**Status: phase 1 (core API).** The web UI, MCP server, CLI and Docker image come in later phases.
+**Status: phase 2 (core API + web UI).** The MCP server, CLI and Docker image come in later phases.
 
 ## Run it
 
@@ -11,19 +11,42 @@ Requires Node.js 24 or later (it uses the built-in `node:sqlite`, so there are n
 
 ```sh
 npm install
-cp .env.example .env
-npm run dev          # http://localhost:8080, reloads on change
+npm run dev          # open http://localhost:5173 (Vite + API, both reload on change)
 npm test             # API test suite
-npm run build && npm start
+npm run typecheck    # server and web UI
+npm run build && npm start   # production: http://localhost:8080, previews on :8081
 ```
 
-The first account to register becomes the workspace admin. Everyone after that needs an invite.
+Open the app and you'll be taken to setup: the first account becomes the workspace admin, and
+everyone after that joins with an invite link from **Admin → Invites**. Configuration is through
+environment variables; see [.env.example](.env.example).
 
-```sh
-curl -c cookies -H 'content-type: application/json' \
-  -d '{"email":"you@example.com","name":"You","password":"at least ten chars"}' \
-  http://localhost:8080/api/auth/register
-```
+## Web UI
+
+- **Projects**: every project you can see, plus recently updated artifacts. Create projects, choose who can see them.
+- **Project page**: filter artifacts by text, type and tag (filters live in the URL, so filtered views can be shared);
+  add artifacts by pasting or uploading; manage members; owners can edit, archive or delete; editors can restore from Trash.
+- **Artifact page**: rendered **Preview**, **Source** (JSON pretty-printing, CSV as a table), **History** of every version,
+  and **Compare** for a line diff between any two versions. Copy a pinned reference (`project/artifact@v3`), edit tags
+  inline, upload a new version.
+- **Search** across all projects, with highlighted matches. **Tags** shows the shared vocabulary; admins can rename
+  (merge) or delete tags. **Settings** has your profile, password and API tokens. **Admin** has users, invites and the audit log.
+
+### How previews stay safe
+
+Artifacts are code written for someone else's browser tab, so they're treated as untrusted:
+
+- Previews are served by a separate server on its own origin (`PREVIEW_URL`). The app hands out signed preview links that
+  are valid for one version for an hour; the preview server has no sessions or cookies.
+- Every preview page carries a CSP `sandbox` (without `allow-same-origin`), so even when opened directly it runs in an
+  opaque origin and can't read storage or call either origin's API with credentials. Only the app may frame it.
+- HTML runs as written. **React** components are compiled in the page with Babel; React 19, Tailwind and any packages
+  they import load from public CDNs (esm.sh, unpkg, jsDelivr). **Mermaid** loads from jsDelivr. **Markdown** is rendered
+  on the server with scripts forbidden; **SVG** and images are shown as `<img>`, where scripts never run.
+- The app's own pages send a strict CSP that permits framing only the preview origin.
+
+React previews need those CDNs to be reachable from the viewer's browser. Imports of app-local files
+(`@/components/...`) can't be resolved and show a clear error instead.
 
 ## Concepts
 
@@ -79,6 +102,7 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `POST projects/:p/artifacts/:a/restore` | Undo a delete |
 | `GET projects/:p/artifacts/:a/versions` | Version history |
 | `GET projects/:p/artifacts/:a/content?v=N` | Raw bytes (latest version without `v`) |
+| `GET projects/:p/artifacts/:a/preview?v=N` | `{ url, version, expiresAt }`: a one-hour signed link to the rendered preview |
 | `PUT/POST projects/:p/artifacts/:a/tags` · `DELETE …/tags/:tag` | Replace / add / remove tags |
 | `GET search` | `q, project, tag (repeatable; all must match), type, author, updatedSince, updatedBefore, deleted, limit, offset` |
 | `GET resolve?ref=` | Resolve a reference |
@@ -89,18 +113,19 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 Send binary files such as images as base64.
 
 **Search** uses SQLite FTS5 over title, description and the latest version's text. Each word is matched as a
-prefix, and results carry a `snippet` with matches wrapped in `**`.
+prefix. Text searches return a `snippet` per result: the best passage as segments,
+`[{ "text": "the ", "match": false }, { "text": "invoice", "match": true }, …]`.
 
 ## Security notes
 
 - Passwords are hashed with scrypt. Session ids, API tokens and invites are random 256-bit secrets, stored as SHA-256 hashes.
 - Write requests authenticated with a session cookie must carry this app's `Origin` (CSRF protection), on top of
   `SameSite=Lax` cookies. Login and registration are rate-limited.
-- Artifact content is untrusted. The content route sends a `sandbox` CSP and `nosniff`, and anything that could run
-  script (HTML, SVG, JSX) is served as a download. Rendered previews will come from a separate origin in phase 2.
+- Artifact content is untrusted. The raw content route sends a `sandbox` CSP and `nosniff`, and anything that could run
+  script (HTML, SVG, JSX) is served as a download. Rendered previews come from the separate preview origin (above).
 
 ## Data
 
 Everything lives in `DATA_DIR`. `compiler.db` is SQLite in WAL mode. `blobs/` holds artifact files, addressed by
-SHA-256 and deduplicated. Back up the whole directory. Deleting a project leaves its files in `blobs/`; a cleanup
+SHA-256 and deduplicated. `secret.key` signs preview links (unless `SECRET_KEY` is set). Back up the whole directory. Deleting a project leaves its files in `blobs/`; a cleanup
 job is planned.

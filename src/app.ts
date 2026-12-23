@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { secureHeaders } from "hono/secure-headers";
@@ -7,18 +8,30 @@ import { authRoutes } from "./http/routes/auth.js";
 import { projectRoutes } from "./http/routes/projects.js";
 import { workspaceRoutes } from "./http/routes/workspace.js";
 import { authenticate, requireAuth } from "./http/middleware.js";
+import { serveWeb } from "./http/static.js";
 import type { Env } from "./http/env.js";
 import type { Ctx } from "./services/context.js";
 
 export function createApp(ctx: Ctx) {
   const app = new Hono<Env>();
+  const previewOrigin = new URL(ctx.config.previewUrl).origin;
+  const appCsp = [
+    "default-src 'self'",
+    `frame-src ${previewOrigin}`,
+    "img-src 'self' data: blob:",
+    "style-src 'self' 'unsafe-inline'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "object-src 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
 
   app.use(secureHeaders({ crossOriginResourcePolicy: "same-origin" }));
   // Default CSP, unless the route set a stricter one (artifact content sets a sandbox).
   app.use(async (c, next) => {
     await next();
     if (!c.res.headers.has("content-security-policy")) {
-      c.res.headers.set("content-security-policy", "default-src 'self'; frame-ancestors 'none'");
+      c.res.headers.set("content-security-policy", appCsp);
     }
   });
 
@@ -45,6 +58,8 @@ export function createApp(ctx: Ctx) {
   api.route("/", workspaceRoutes(ctx));
 
   app.route("/api", api);
+
+  if (fs.existsSync(ctx.config.webDir)) app.use(serveWeb(ctx.config.webDir));
 
   app.notFound(() => {
     throw notFound("Route");

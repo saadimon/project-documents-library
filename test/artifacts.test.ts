@@ -207,7 +207,11 @@ describe("tags and search", () => {
 
     const text = await admin.get("/api/search?q=invoic");
     expect(text.body.items.map((i: any) => i.slug).sort()).toEqual(["invoice-flow", "welcome"]);
-    expect(text.body.items[0].snippet).toContain("**");
+    for (const item of text.body.items) {
+      const matches = item.snippet.filter((s: any) => s.match).map((s: any) => s.text.toLowerCase());
+      expect(matches.length).toBeGreaterThan(0);
+      expect(matches.every((m: string) => m.startsWith("invoic"))).toBe(true);
+    }
 
     const scoped = await admin.get("/api/projects/onboarding/artifacts?q=invoic");
     expect(scoped.body.items.map((i: any) => i.slug)).toEqual(["welcome"]);
@@ -216,6 +220,17 @@ describe("tags and search", () => {
     const paged = await admin.get("/api/search?limit=2");
     expect(paged.body.items).toHaveLength(2);
     expect(paged.body.nextOffset).toBe(2);
+  });
+
+  it("keeps snippet highlights exact when content contains markdown emphasis", async () => {
+    await admin.put("/api/projects/billing/artifacts/notes", {
+      type: "markdown",
+      content: "Some **bold** words, then the **refund** policy and more **bold** text",
+    });
+    const r = await admin.get("/api/search?q=refund");
+    const snippet = r.body.items[0].snippet as { text: string; match: boolean }[];
+    expect(snippet.filter((s) => s.match)).toEqual([{ text: "refund", match: true }]);
+    expect(snippet.map((s) => s.text).join("")).toContain("**refund** policy");
   });
 
   it("only shows tags and results the caller can see", async () => {

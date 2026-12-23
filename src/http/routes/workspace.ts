@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ARTIFACT_TYPES } from "../../lib/artifact-types.js";
 import * as artifacts from "../../services/artifacts.js";
 import type { Ctx } from "../../services/context.js";
+import { searchArtifacts } from "../../services/search.js";
 import * as tags from "../../services/tags.js";
 import { actorOf, type Env } from "../env.js";
 import { body, query } from "../validate.js";
@@ -12,7 +13,7 @@ import { searchQuery, toFilters } from "./projects.js";
 export function workspaceRoutes(ctx: Ctx) {
   const app = new Hono<Env>();
 
-  app.get("/search", (c) => c.json(artifacts.searchArtifacts(ctx, actorOf(c), toFilters(query(c, searchQuery)))));
+  app.get("/search", (c) => c.json(searchArtifacts(ctx, actorOf(c), toFilters(query(c, searchQuery)))));
 
   /** GET /api/resolve?ref=project/artifact@v3 */
   app.get("/resolve", (c) => {

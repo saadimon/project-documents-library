@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ARTIFACT_TYPE_NAMES } from "../../lib/artifact-types.js";
 import { badRequest } from "../../lib/errors.js";
 import * as artifacts from "../../services/artifacts.js";
+import { searchArtifacts, type SearchFilters } from "../../services/search.js";
 import type { Ctx } from "../../services/context.js";
 import * as projects from "../../services/projects.js";
 import { actorOf, type Env } from "../env.js";
@@ -44,7 +45,7 @@ export const searchQuery = z.object({
   offset: z.coerce.number().int().min(0).optional(),
 });
 
-export function toFilters(q: z.infer<typeof searchQuery>): artifacts.SearchFilters {
+export function toFilters(q: z.infer<typeof searchQuery>): SearchFilters {
   return {
     ...q,
     tags: q.tag === undefined ? undefined : Array.isArray(q.tag) ? q.tag : q.tag.split(","),
@@ -147,7 +148,7 @@ export function projectRoutes(ctx: Ctx) {
   app.get("/:project/artifacts", (c) => {
     const q = query(c, searchQuery.omit({ project: true }));
     return c.json(
-      artifacts.searchArtifacts(ctx, actorOf(c), { ...toFilters(q), project: c.req.param("project") }),
+      searchArtifacts(ctx, actorOf(c), { ...toFilters(q), project: c.req.param("project") }),
     );
   });
 
@@ -244,6 +245,14 @@ export function projectRoutes(ctx: Ctx) {
     };
     if (c.req.header("if-none-match") === etag) return c.body(null, 304, headers);
     return c.body(new Uint8Array(data), 200, headers);
+  });
+
+  /** A short-lived signed link that renders this artifact on the preview origin. */
+  app.get("/:project/artifacts/:artifact/preview", (c) => {
+    const q = query(c, z.object({ v: z.coerce.number().int().positive().optional() }));
+    return c.json(
+      artifacts.previewLink(ctx, actorOf(c), c.req.param("project"), c.req.param("artifact"), q.v),
+    );
   });
 
   // ------------------------------------------------------------------------ tags

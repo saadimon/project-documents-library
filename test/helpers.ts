@@ -4,6 +4,7 @@ import path from "node:path";
 import { createApp } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import { openDb } from "../src/db/index.js";
+import { createPreviewApp } from "../src/preview/app.js";
 import type { Ctx } from "../src/services/context.js";
 import { BlobStore } from "../src/storage/blobs.js";
 
@@ -16,11 +17,12 @@ export function makeApp(overrides: Partial<Ctx["config"]> = {}) {
   const db = openDb(dataDir);
   const ctx: Ctx = { db, blobs: new BlobStore(dataDir), config };
   const app = createApp(ctx);
+  const preview = createPreviewApp(ctx);
   const cleanup = () => {
     db.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
   };
-  return { app, ctx, cleanup };
+  return { app, preview, ctx, cleanup };
 }
 
 type App = ReturnType<typeof makeApp>["app"];

@@ -1,24 +1,23 @@
 import path from "node:path";
 import { now, transaction } from "../db/index.js";
-import { all, one, run, type Param } from "../db/query.js";
+import { all, one, run } from "../db/query.js";
 import {
   ARTIFACT_TYPES,
   defaultMimeType,
-  isTextual,
   type ArtifactType,
 } from "../lib/artifact-types.js";
 import { newId } from "../lib/crypto.js";
+import { PREVIEW_TTL_SECONDS, signPreview } from "../preview/token.js";
 import { badRequest, conflict, notFound, tooLarge } from "../lib/errors.js";
 import { assertSlug, formatRef, normalizeTags, parseRef, slugify, uniqueSlug } from "../lib/names.js";
 import { audit } from "./audit.js";
 import type { Actor, Ctx } from "./context.js";
-import { loadProject, VISIBLE_SQL, visibleParams, type ProjectRow } from "./projects.js";
+import { loadProject, type ProjectRow } from "./projects.js";
+import { indexArtifact, removeFromIndex } from "./search.js";
 import { addTagsTo, removeTagFrom, setTagsOf, tagsOf } from "./tags.js";
+import { userSummary } from "./users.js";
 
-/** Most text indexed per artifact for full-text search. */
-const FTS_MAX_CHARS = 512 * 1024;
-
-interface ArtifactRow {
+export interface ArtifactRow {
   id: string;
   project_id: string;
   slug: string;
@@ -122,20 +121,6 @@ function decode(ctx: Ctx, content: string, encoding: "utf8" | "base64"): Buffer 
   return data;
 }
 
-function refreshIndex(ctx: Ctx, a: ArtifactRow, data: Buffer | null, mimeType: string): void {
-  run(ctx.db, "DELETE FROM artifacts_fts WHERE artifact_id = ?", a.id);
-  if (a.deleted_at) return;
-  const text = data && isTextual(mimeType) ? data.toString("utf8").slice(0, FTS_MAX_CHARS) : "";
-  run(
-    ctx.db,
-    "INSERT INTO artifacts_fts (artifact_id, title, description, content) VALUES (?, ?, ?, ?)",
-    a.id,
-    a.title,
-    a.description,
-    text,
-  );
-}
-
 function latestVersionRow(ctx: Ctx, a: ArtifactRow): VersionRow {
   return one<VersionRow>(
     ctx.db,
@@ -154,11 +139,6 @@ function findArtifact(ctx: Ctx, project: ProjectRow, slug: string): ArtifactRow 
   );
 }
 
-function userName(ctx: Ctx, id: string): { id: string; name: string } {
-  const u = one<{ name: string }>(ctx.db, "SELECT name FROM users WHERE id = ?", id);
-  return { id, name: u?.name ?? "Unknown user" };
-}
-
 function publicVersion(ctx: Ctx, v: VersionRow, projectSlug: string, artifactSlug: string) {
   return {
     version: v.version,
@@ -168,7 +148,7 @@ function publicVersion(ctx: Ctx, v: VersionRow, projectSlug: string, artifactSlu
     filename: v.filename,
     sha256: v.blob_hash,
     message: v.message,
-    createdBy: userName(ctx, v.created_by),
+    createdBy: userSummary(ctx, v.created_by),
     createdAt: v.created_at,
   };
 }
@@ -184,9 +164,10 @@ function detail(ctx: Ctx, project: ProjectRow, a: ArtifactRow) {
     description: a.description,
     sourceUrl: a.source_url,
     tags: tagsOf(ctx, a.id),
+    previewable: PREVIEWABLE_TYPES.has(a.type),
     latestVersion: a.latest_version,
     latest: publicVersion(ctx, latestVersionRow(ctx, a), project.slug, a.slug),
-    createdBy: userName(ctx, a.created_by),
+    createdBy: userSummary(ctx, a.created_by),
     createdAt: a.created_at,
     updatedAt: a.updated_at,
     deleted: a.deleted_at !== null,
@@ -307,7 +288,7 @@ export function saveArtifact(
     }
 
     if (tags.length) addTagsTo(ctx, artifact.id, tags);
-    refreshIndex(ctx, artifact, data, latestVersionRow(ctx, artifact).mime_type);
+    indexArtifact(ctx, artifact, data, latestVersionRow(ctx, artifact).mime_type);
     touchProject(ctx, project.id, ts);
     audit(ctx, actor, created ? "artifact.create" : "artifact.save", "artifact", artifact.id, {
       ref: formatRef(project.slug, artifact.slug, artifact.latest_version),
@@ -400,6 +381,54 @@ export function getContent(
   };
 }
 
+/** Types the preview server can render. Everything else is shown as source in the UI. */
+export const PREVIEWABLE_TYPES: ReadonlySet<ArtifactType> = new Set([
+  "html",
+  "react",
+  "markdown",
+  "svg",
+  "mermaid",
+  "image",
+]);
+
+/** Issues a short-lived signed link that renders one version on the preview origin. */
+export function previewLink(
+  ctx: Ctx,
+  actor: Actor,
+  projectSlug: string,
+  slug: string,
+  version?: number,
+) {
+  const { artifact } = loadArtifact(ctx, actor, projectSlug, slug);
+  if (!PREVIEWABLE_TYPES.has(artifact.type)) {
+    throw badRequest(`Artifacts of type "${artifact.type}" have no rendered preview; read their source instead`);
+  }
+  const v = one<VersionRow>(
+    ctx.db,
+    "SELECT * FROM artifact_versions WHERE artifact_id = ? AND version = ?",
+    artifact.id,
+    version ?? artifact.latest_version,
+  );
+  if (!v) throw notFound(`Version ${version}`);
+  const exp = Math.floor(Date.now() / 1000) + PREVIEW_TTL_SECONDS;
+  const token = signPreview(ctx.config.secretKey, { vid: v.id, exp });
+  return {
+    url: `${ctx.config.previewUrl}/v/${token}`,
+    version: v.version,
+    expiresAt: new Date(exp * 1000).toISOString(),
+  };
+}
+
+/** For the preview server: what a verified preview link points at, if it still exists. */
+export function previewTarget(ctx: Ctx, versionId: string) {
+  return one<VersionRow & { type: ArtifactType; title: string; deleted_at: string | null }>(
+    ctx.db,
+    `SELECT v.*, a.type, a.title, a.deleted_at FROM artifact_versions v
+     JOIN artifacts a ON a.id = v.artifact_id WHERE v.id = ?`,
+    versionId,
+  );
+}
+
 /** Resolves "project/artifact" or "project/artifact@v3" to artifact detail plus that version. */
 export function resolveRef(ctx: Ctx, actor: Actor, ref: string) {
   const parsed = parseRef(ref);
@@ -452,7 +481,7 @@ export function updateArtifact(
       next.id,
     );
     const latest = latestVersionRow(ctx, next);
-    refreshIndex(ctx, next, ctx.blobs.get(latest.blob_hash), latest.mime_type);
+    indexArtifact(ctx, next, ctx.blobs.get(latest.blob_hash), latest.mime_type);
     audit(ctx, actor, "artifact.update", "artifact", next.id, patch);
   });
   return detail(ctx, project, next);
@@ -464,7 +493,7 @@ export function deleteArtifact(ctx: Ctx, actor: Actor, projectSlug: string, slug
   if (artifact.deleted_at) return;
   transaction(ctx.db, () => {
     run(ctx.db, "UPDATE artifacts SET deleted_at = ? WHERE id = ?", now(), artifact.id);
-    run(ctx.db, "DELETE FROM artifacts_fts WHERE artifact_id = ?", artifact.id);
+    removeFromIndex(ctx, artifact.id);
     audit(ctx, actor, "artifact.delete", "artifact", artifact.id, { ref: `${projectSlug}/${slug}` });
   });
 }
@@ -475,7 +504,7 @@ export function restoreArtifact(ctx: Ctx, actor: Actor, projectSlug: string, slu
   transaction(ctx.db, () => {
     run(ctx.db, "UPDATE artifacts SET deleted_at = NULL, updated_at = ? WHERE id = ?", restored.updated_at, artifact.id);
     const latest = latestVersionRow(ctx, restored);
-    refreshIndex(ctx, restored, ctx.blobs.get(latest.blob_hash), latest.mime_type);
+    indexArtifact(ctx, restored, ctx.blobs.get(latest.blob_hash), latest.mime_type);
     audit(ctx, actor, "artifact.restore", "artifact", artifact.id);
   });
   return detail(ctx, project, restored);
@@ -509,109 +538,3 @@ export const removeTag = (ctx: Ctx, actor: Actor, p: string, a: string, tag: str
   editTags(ctx, actor, p, a, (id) => {
     if (!removeTagFrom(ctx, id, tag)) throw notFound("Tag on this artifact");
   });
-
-// ----------------------------------------------------------------------- search
-
-export interface SearchFilters {
-  q?: string | undefined;
-  project?: string | undefined;
-  tags?: string[] | undefined;
-  type?: ArtifactType | undefined;
-  author?: string | undefined;
-  updatedSince?: string | undefined;
-  updatedBefore?: string | undefined;
-  /** Only soft-deleted artifacts; needs `project` and editor access to it. */
-  deleted?: boolean | undefined;
-  limit?: number | undefined;
-  offset?: number | undefined;
-}
-
-/** Turns free text into a safe FTS5 query: every word must match, as a prefix. */
-export function toFtsQuery(q: string): string | null {
-  const words = q.match(/[\p{L}\p{N}_]+/gu);
-  if (!words) return null;
-  return words.map((w) => `"${w}"*`).join(" ");
-}
-
-export function searchArtifacts(ctx: Ctx, actor: Actor, f: SearchFilters) {
-  const limit = Math.min(Math.max(f.limit ?? 50, 1), 200);
-  const offset = Math.max(f.offset ?? 0, 0);
-  const where: string[] = [VISIBLE_SQL];
-  const params: Param[] = [...visibleParams(actor)];
-
-  if (f.deleted) {
-    if (!f.project) throw badRequest("Listing deleted artifacts needs a project");
-    loadProject(ctx, actor, f.project, "editor");
-    where.push("a.deleted_at IS NOT NULL");
-  } else {
-    where.push("a.deleted_at IS NULL");
-  }
-  if (f.project) {
-    loadProject(ctx, actor, f.project); // 404 for unknown or invisible projects
-    where.push("p.slug = ?");
-    params.push(f.project);
-  } else {
-    where.push("p.archived_at IS NULL");
-  }
-  for (const tag of f.tags ? normalizeTags(f.tags) : []) {
-    where.push(`EXISTS (SELECT 1 FROM artifact_tags at JOIN tags t ON t.id = at.tag_id
-                        WHERE at.artifact_id = a.id AND t.name = ?)`);
-    params.push(tag);
-  }
-  if (f.type) {
-    where.push("a.type = ?");
-    params.push(f.type);
-  }
-  if (f.author) {
-    where.push("a.created_by IN (SELECT id FROM users WHERE id = ? OR email = ?)");
-    params.push(f.author, f.author);
-  }
-  if (f.updatedSince) {
-    where.push("a.updated_at >= ?");
-    params.push(f.updatedSince);
-  }
-  if (f.updatedBefore) {
-    where.push("a.updated_at < ?");
-    params.push(f.updatedBefore);
-  }
-
-  const fts = f.q ? toFtsQuery(f.q) : null;
-  let from = "artifacts a JOIN projects p ON p.id = a.project_id";
-  let select = "a.*, p.slug AS project_slug, NULL AS snippet";
-  let order = "a.updated_at DESC, a.id";
-  if (fts) {
-    from += " JOIN artifacts_fts f ON f.artifact_id = a.id";
-    select = "a.*, p.slug AS project_slug, snippet(artifacts_fts, -1, '**', '**', '…', 16) AS snippet";
-    where.push("artifacts_fts MATCH ?");
-    params.push(fts);
-    order = "bm25(artifacts_fts, 10.0, 4.0, 1.0), a.updated_at DESC";
-  } else if (f.q && f.q.trim()) {
-    // Only punctuation was given: nothing can match.
-    return { items: [], nextOffset: null };
-  }
-
-  const rows = all<ArtifactRow & { project_slug: string; snippet: string | null }>(
-    ctx.db,
-    `SELECT ${select} FROM ${from} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`,
-    ...params,
-    limit + 1,
-    offset,
-  );
-  const more = rows.length > limit;
-  const items = rows.slice(0, limit).map((r) => ({
-    id: r.id,
-    ref: formatRef(r.project_slug, r.slug),
-    project: r.project_slug,
-    slug: r.slug,
-    title: r.title,
-    type: r.type,
-    description: r.description,
-    tags: tagsOf(ctx, r.id),
-    latestVersion: r.latest_version,
-    createdBy: userName(ctx, r.created_by),
-    updatedAt: r.updated_at,
-    deleted: r.deleted_at !== null,
-    ...(r.snippet ? { snippet: r.snippet } : {}),
-  }));
-  return { items, nextOffset: more ? offset + limit : null };
-}

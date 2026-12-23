@@ -1,0 +1,182 @@
+import { useInfiniteQuery, useQuery, type QueryClient } from "@tanstack/react-query";
+import {
+  api,
+  ApiError,
+  fetchContent,
+  paths,
+  qs,
+  type ApiToken,
+  type ArtifactDetail,
+  type ArtifactType,
+  type AuditEntry,
+  type Invite,
+  type Me,
+  type Member,
+  type Project,
+  type SearchResult,
+  type TagCount,
+  type User,
+  type Version,
+} from "./api";
+
+/** The signed-in user, or null when signed out. */
+export function useMe() {
+  return useQuery({
+    queryKey: ["me"],
+    queryFn: async () => {
+      try {
+        return await api.get<Me>("/auth/me");
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) return null;
+        throw err;
+      }
+    },
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useAuthStatus() {
+  return useQuery({
+    queryKey: ["auth-status"],
+    queryFn: () => api.get<{ needsSetup: boolean }>("/auth/status"),
+  });
+}
+
+export function useProjects(includeArchived = false) {
+  return useQuery({
+    queryKey: ["projects", includeArchived],
+    queryFn: async () => (await api.get<{ projects: Project[] }>(`/projects${qs({ archived: includeArchived })}`)).projects,
+  });
+}
+
+export function useProject(slug: string) {
+  return useQuery({
+    queryKey: ["project", slug],
+    queryFn: async () => (await api.get<{ project: Project }>(paths.project(slug))).project,
+  });
+}
+
+export function useMembers(slug: string) {
+  return useQuery({
+    queryKey: ["members", slug],
+    queryFn: async () => (await api.get<{ members: Member[] }>(`${paths.project(slug)}/members`)).members,
+  });
+}
+
+export function useDirectory() {
+  return useQuery({
+    queryKey: ["directory"],
+    queryFn: async () =>
+      (await api.get<{ users: { id: string; email: string; name: string }[] }>("/admin/directory")).users,
+  });
+}
+
+export function useArtifact(project: string, slug: string) {
+  return useQuery({
+    queryKey: ["artifact", project, slug],
+    queryFn: async () => (await api.get<{ artifact: ArtifactDetail }>(paths.artifact(project, slug))).artifact,
+  });
+}
+
+export function useVersions(project: string, slug: string) {
+  return useQuery({
+    queryKey: ["versions", project, slug],
+    queryFn: async () => (await api.get<{ versions: Version[] }>(`${paths.artifact(project, slug)}/versions`)).versions,
+  });
+}
+
+/** Text of one version. Versions are immutable, so this never goes stale. */
+export function useContent(project: string, slug: string, version: number | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ["content", project, slug, version],
+    queryFn: () => fetchContent(project, slug, version),
+    enabled: enabled && version !== undefined,
+    staleTime: Infinity,
+  });
+}
+
+export function usePreviewLink(project: string, slug: string, version: number | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ["preview", project, slug, version],
+    queryFn: () =>
+      api.get<{ url: string; version: number; expiresAt: string }>(
+        `${paths.artifact(project, slug)}/preview${qs({ v: version })}`,
+      ),
+    enabled: enabled && version !== undefined,
+    // Links last an hour; refresh well before that.
+    staleTime: 45 * 60_000,
+  });
+}
+
+export interface SearchFilters {
+  q?: string;
+  project?: string;
+  tags?: string[];
+  type?: ArtifactType | "";
+  deleted?: boolean;
+  limit?: number;
+}
+
+export function useArtifactSearch(f: SearchFilters, enabled = true) {
+  const params = {
+    q: f.q?.trim(),
+    project: f.project,
+    tag: f.tags,
+    type: f.type || undefined,
+    deleted: f.deleted,
+    limit: f.limit ?? 30,
+  };
+  return useInfiniteQuery({
+    queryKey: ["search", params],
+    queryFn: ({ pageParam }) => api.get<SearchResult>(`/search${qs({ ...params, offset: pageParam || undefined })}`),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.nextOffset ?? undefined,
+    enabled,
+  });
+}
+
+export function useTags(prefix?: string) {
+  return useQuery({
+    queryKey: ["tags", prefix ?? ""],
+    queryFn: async () => (await api.get<{ tags: TagCount[] }>(`/tags${qs({ prefix })}`)).tags,
+    staleTime: 30_000,
+  });
+}
+
+export function useTokens() {
+  return useQuery({
+    queryKey: ["tokens"],
+    queryFn: async () => (await api.get<{ tokens: ApiToken[] }>("/auth/tokens")).tokens,
+  });
+}
+
+export function useUsers() {
+  return useQuery({
+    queryKey: ["users"],
+    queryFn: async () => (await api.get<{ users: User[] }>("/admin/users")).users,
+  });
+}
+
+export function useInvites() {
+  return useQuery({
+    queryKey: ["invites"],
+    queryFn: async () => (await api.get<{ invites: Invite[] }>("/admin/invites")).invites,
+  });
+}
+
+export function useAudit() {
+  return useInfiniteQuery({
+    queryKey: ["audit"],
+    queryFn: ({ pageParam }) =>
+      api.get<{ entries: AuditEntry[]; nextBefore: number | null }>(`/admin/audit${qs({ limit: 50, before: pageParam })}`),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (last) => last.nextBefore ?? undefined,
+  });
+}
+
+/** After any change to artifacts, refetch everything that lists or counts them. */
+export function invalidateArtifacts(qc: QueryClient) {
+  for (const key of ["artifact", "versions", "search", "projects", "project", "tags"]) {
+    void qc.invalidateQueries({ queryKey: [key] });
+  }
+}

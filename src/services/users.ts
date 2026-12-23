@@ -27,6 +27,12 @@ export function requireWritable(actor: Actor): void {
   if (actor.readOnly) throw forbidden("This API token is read-only");
 }
 
+/** The id and display name shown as an artifact's or version's author. */
+export function userSummary(ctx: Ctx, id: string): { id: string; name: string } {
+  const u = one<{ name: string }>(ctx.db, "SELECT name FROM users WHERE id = ?", id);
+  return { id, name: u?.name ?? "Unknown user" };
+}
+
 export function userCount(ctx: Ctx): number {
   return one<{ n: number }>(ctx.db, "SELECT COUNT(*) AS n FROM users")!.n;
 }
