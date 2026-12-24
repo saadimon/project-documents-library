@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ARTIFACT_TYPE_NAMES, isTextual } from "../lib/artifact-types.js";
 import { normalizeTag, parseRef } from "../lib/names.js";
 import * as artifacts from "../services/artifacts.js";
+import * as comments from "../services/comments.js";
 import type { Actor, Ctx } from "../services/context.js";
 import * as projects from "../services/projects.js";
 import { searchArtifacts } from "../services/search.js";
@@ -9,6 +10,8 @@ import { listTags } from "../services/tags.js";
 
 /** Most characters of content get_artifact returns, so one call can't flood the model's context. */
 const MAX_CONTENT_CHARS = 200_000;
+/** Most recent comments get_artifact includes. */
+const MAX_COMMENTS = 50;
 
 export interface Tool<S extends z.ZodType = z.ZodType> {
   name: string;
@@ -156,7 +159,8 @@ export const tools: Tool[] = [
   tool({
     name: "get_artifact",
     title: "Read an artifact",
-    description: "Read an artifact's metadata and content. Text content is returned in full up to 200,000 characters.",
+    description:
+      "Read an artifact's metadata, content and its most recent comments (feedback from people, each noting the version it was about). Text content is returned in full up to 200,000 characters.",
     input: z.object({ ref }),
     annotations: reads,
     run: (ctx, actor, a) => {
@@ -176,6 +180,10 @@ export const tools: Tool[] = [
         size: v.size,
         sourceUrl: detail.sourceUrl,
         url: appUrl(ctx, detail.project, detail.slug, version),
+        comments: comments
+          .listComments(ctx, actor, project, artifact)
+          .slice(-MAX_COMMENTS)
+          .map((c) => ({ author: c.author.name, version: c.version, body: c.body, createdAt: c.createdAt })),
       };
       if (!isTextual(v.mimeType)) return { ...meta, content: null, note: "Binary content is not returned; open the url to view it." };
       const text = data.toString("utf8");
@@ -197,6 +205,20 @@ export const tools: Tool[] = [
       const remove = new Set((a.remove ?? []).map(normalizeTag));
       const next = [...current.filter((t) => !remove.has(t)), ...(a.add ?? [])];
       return { ref: `${project}/${artifact}`, tags: artifacts.setTags(ctx, actor, project, artifact, next).tags };
+    },
+  }),
+
+  tool({
+    name: "comment_on_artifact",
+    title: "Comment on an artifact",
+    description:
+      "Add a comment to an artifact's discussion, as the signed-in user. Use it to reply to feedback or note what changed in a new version. A pinned ref (project/slug@v3) attaches the comment to that version.",
+    input: z.object({ ref, body: z.string().min(1).max(comments.MAX_COMMENT_CHARS) }),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    run: (ctx, actor, a) => {
+      const { project, artifact, version } = parseRef(a.ref);
+      const c = comments.addComment(ctx, actor, project, artifact, { body: a.body, version });
+      return { ref: `${project}/${artifact}`, version: c.version, createdAt: c.createdAt, url: `${appUrl(ctx, project, artifact)}?tab=comments` };
     },
   }),
 

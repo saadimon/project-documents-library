@@ -177,4 +177,34 @@ export const migrations: string[] = [
   );
   CREATE INDEX oauth_tokens_grant ON oauth_tokens(grant_id);
   `,
+
+  // 3: Share links for people without an account, and comments on artifacts.
+  `
+  -- The token is kept in plain text so editors can copy a link again later. That is safe
+  -- to store: it only grants read access to content that lives in this same database.
+  CREATE TABLE share_links (
+    id             TEXT PRIMARY KEY,
+    artifact_id    TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    token          TEXT NOT NULL UNIQUE,
+    version        INTEGER,               -- NULL follows the latest version
+    created_by     TEXT NOT NULL REFERENCES users(id),
+    created_at     TEXT NOT NULL,
+    expires_at     TEXT,
+    revoked_at     TEXT,
+    view_count     INTEGER NOT NULL DEFAULT 0,
+    last_viewed_at TEXT
+  );
+  CREATE INDEX share_links_artifact ON share_links(artifact_id);
+
+  CREATE TABLE comments (
+    id          TEXT PRIMARY KEY,
+    artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    version     INTEGER,                  -- the version on screen when it was written
+    user_id     TEXT NOT NULL REFERENCES users(id),
+    body        TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    edited_at   TEXT
+  );
+  CREATE INDEX comments_artifact ON comments(artifact_id, created_at);
+  `,
 ];

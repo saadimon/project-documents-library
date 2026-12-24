@@ -61,7 +61,7 @@ describe("MCP endpoint", () => {
 
     const list = await rpc("tools/list");
     const names = list.body.result.tools.map((t: any) => t.name);
-    expect(names).toEqual(["list_projects", "create_project", "save_artifact", "search_artifacts", "get_artifact", "tag_artifact", "list_tags"]);
+    expect(names).toEqual(["list_projects", "create_project", "save_artifact", "search_artifacts", "get_artifact", "tag_artifact", "comment_on_artifact", "list_tags"]);
     const save = list.body.result.tools.find((t: any) => t.name === "save_artifact");
     expect(save.inputSchema).toMatchObject({ type: "object", required: ["project", "content"] });
   });

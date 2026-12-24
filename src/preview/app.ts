@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { previewTarget } from "../services/artifacts.js";
 import type { Ctx } from "../services/context.js";
 import { escapeHtml, renderPreview } from "./render.js";
+import { shareRoutes } from "./share.js";
 import { verifyPreview } from "./token.js";
 
 /**
@@ -53,6 +54,8 @@ export function createPreviewApp(ctx: Ctx) {
       },
     });
   });
+
+  app.route("/", shareRoutes(ctx, common));
 
   app.notFound(() => notAvailable("Not found.", 404));
   return app;

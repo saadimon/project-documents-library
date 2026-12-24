@@ -144,6 +144,30 @@ export interface AuditEntry {
   createdAt: string;
 }
 
+export interface ShareLink {
+  id: string;
+  url: string;
+  /** null: follows the latest version. */
+  version: number | null;
+  createdBy: { id: string; name: string };
+  createdAt: string;
+  expiresAt: string | null;
+  expired: boolean;
+  viewCount: number;
+  lastViewedAt: string | null;
+}
+
+export interface ArtifactComment {
+  id: string;
+  version: number | null;
+  body: string;
+  author: { id: string; name: string };
+  createdAt: string;
+  editedAt: string | null;
+  canEdit: boolean;
+  canDelete: boolean;
+}
+
 export interface Connection {
   id: string;
   name: string;

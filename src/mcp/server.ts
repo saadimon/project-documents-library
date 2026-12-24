@@ -24,7 +24,7 @@ const INSTRUCTIONS = `This server is a team library of Claude artifacts (HTML pa
 - Every artifact has a reference "project/slug"; "project/slug@v3" pins a version.
 - Save finished artifacts with save_artifact. Saving again with the same project and slug records a new version, so reuse the slug when you revise something.
 - Call list_projects first to pick the project; call list_tags to reuse existing tags (e.g. "status:draft", "client:acme") instead of inventing near-duplicates.
-- Use search_artifacts to find earlier work and get_artifact to read it before revising.`;
+- Use search_artifacts to find earlier work and get_artifact to read it before revising. get_artifact includes people's comments: address them when you revise, and reply with comment_on_artifact.`;
 
 type Id = string | number;
 interface Request {

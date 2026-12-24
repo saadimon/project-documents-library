@@ -32,7 +32,7 @@ export interface ArtifactRow {
   deleted_at: string | null;
 }
 
-interface VersionRow {
+export interface VersionRow {
   id: string;
   artifact_id: string;
   version: number;
@@ -332,7 +332,7 @@ function touchProject(ctx: Ctx, projectId: string, ts: string): void {
 }
 
 /** Loads an artifact with the access check. Deleted artifacts are visible only to editors. */
-function loadArtifact(
+export function loadArtifact(
   ctx: Ctx,
   actor: Actor,
   projectSlug: string,

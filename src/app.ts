@@ -11,6 +11,8 @@ import { authenticate, requireAuth } from "./http/middleware.js";
 import { serveWeb } from "./http/static.js";
 import { mcpRoutes } from "./mcp/server.js";
 import { oauthApiRoutes, oauthRoutes } from "./http/routes/oauth.js";
+import { commentRoutes } from "./http/routes/comments.js";
+import { shareRoutes } from "./http/routes/shares.js";
 import type { Env } from "./http/env.js";
 import type { Ctx } from "./services/context.js";
 
@@ -58,6 +60,8 @@ export function createApp(ctx: Ctx) {
   api.route("/admin", adminRoutes(ctx));
   api.route("/oauth", oauthApiRoutes(ctx));
   api.route("/projects", projectRoutes(ctx));
+  api.route("/projects", shareRoutes(ctx));
+  api.route("/projects", commentRoutes(ctx));
   api.route("/", workspaceRoutes(ctx));
 
   app.route("/api", api);

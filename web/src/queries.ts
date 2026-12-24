@@ -6,6 +6,7 @@ import {
   paths,
   qs,
   type ApiToken,
+  type ArtifactComment,
   type ArtifactDetail,
   type ArtifactType,
   type AuditEntry,
@@ -15,6 +16,7 @@ import {
   type Member,
   type Project,
   type SearchResult,
+  type ShareLink,
   type SystemReport,
   type TagCount,
   type User,
@@ -173,6 +175,21 @@ export function useAudit() {
       api.get<{ entries: AuditEntry[]; nextBefore: number | null }>(`/admin/audit${qs({ limit: 50, before: pageParam })}`),
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (last) => last.nextBefore ?? undefined,
+  });
+}
+
+export function useComments(project: string, slug: string) {
+  return useQuery({
+    queryKey: ["comments", project, slug],
+    queryFn: async () => (await api.get<{ comments: ArtifactComment[] }>(`${paths.artifact(project, slug)}/comments`)).comments,
+  });
+}
+
+export function useShares(project: string, slug: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["shares", project, slug],
+    queryFn: async () => (await api.get<{ shares: ShareLink[] }>(`${paths.artifact(project, slug)}/shares`)).shares,
+    enabled,
   });
 }
 

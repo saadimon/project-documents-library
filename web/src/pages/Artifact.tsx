@@ -31,9 +31,11 @@ import {
   TypeBadge,
 } from "../components/ui";
 import { bytes, dateTime, TYPE_LABELS } from "../format";
-import { invalidateArtifacts, useArtifact, useContent, useMe, usePreviewLink, useProject, useVersions } from "../queries";
+import { invalidateArtifacts, useArtifact, useComments, useContent, useMe, usePreviewLink, useProject, useVersions } from "../queries";
+import { Comments } from "../components/Comments";
+import { ShareDialog } from "../components/ShareDialog";
 
-type Tab = "preview" | "source" | "history" | "diff";
+type Tab = "preview" | "source" | "history" | "diff" | "comments";
 
 const PREVIEW_NOTES: Partial<Record<ArtifactType, string>> = {
   react: "Rendered in a sandbox with React 19 and Tailwind loaded from public CDNs (esm.sh, unpkg, jsDelivr).",
@@ -313,7 +315,8 @@ export function ArtifactPage() {
   const project = useProject(p);
   const artifact = useArtifact(p, a);
   const versions = useVersions(p, a);
-  const [dialog, setDialog] = useState<"version" | "edit" | "delete" | null>(null);
+  const [dialog, setDialog] = useState<"version" | "edit" | "delete" | "share" | null>(null);
+  const comments = useComments(p, a);
 
   const del = useMutation({
     mutationFn: () => api.delete(paths.artifact(p, a)),
@@ -380,6 +383,7 @@ export function ArtifactPage() {
             {version && <DownloadLink project={p} artifact={art} version={version} />}
             {canEdit && !art.deleted && (
               <>
+                <Button onClick={() => setDialog("share")}>Share</Button>
                 <Button onClick={() => setDialog("edit")}>Edit details</Button>
                 <Button variant="primary" onClick={() => setDialog("version")}>
                   New version
@@ -444,6 +448,7 @@ export function ArtifactPage() {
           { id: "source", label: "Source" },
           { id: "history", label: `History (${list.length})` },
           { id: "diff", label: "Compare" },
+          { id: "comments", label: comments.data?.length ? `Comments (${comments.data.length})` : "Comments" },
         ]}
       />
 
@@ -469,6 +474,14 @@ export function ArtifactPage() {
               onCompare={(from, to) => update({ tab: "diff", from, to })}
             />
           )
+        ) : tab === "comments" ? (
+          <Comments
+            project={p}
+            slug={a}
+            version={selected}
+            canComment={!me?.readOnly && !art.deleted && !project.data?.archived}
+            onViewVersion={(v) => update({ v: v === latest ? null : v, tab: null })}
+          />
         ) : tab === "diff" ? (
           <DiffTab project={p} slug={a} versions={list} from={diffFrom} to={diffTo} setRange={(from, to) => update({ from, to })} />
         ) : (
@@ -485,6 +498,7 @@ export function ArtifactPage() {
       )}
 
       <SaveArtifactDialog open={dialog === "version"} onClose={() => setDialog(null)} project={p} existing={{ slug: art.slug, title: art.title, type: art.type }} />
+      {dialog === "share" && <ShareDialog open onClose={() => setDialog(null)} project={p} slug={a} selected={selected} latest={latest} />}
       {dialog === "edit" && <EditDetailsDialog open onClose={() => setDialog(null)} project={p} artifact={art} />}
       <ConfirmDialog
         open={dialog === "delete"}

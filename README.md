@@ -4,7 +4,7 @@ A self-hosted library for the artifacts Claude generates (HTML pages, React comp
 Markdown, diagrams, SVGs, code), organized by project, versioned, tagged and searchable.
 
 **Status: phase 5 in progress.** Done: core API, web UI, MCP server with OAuth (works as a Claude connector), CLI, Docker
-image, backups. Next: single sign-on, share links, comments, semantic search.
+image, backups, share links, comments. Next: single sign-on and semantic search.
 
 ## Run it
 
@@ -101,6 +101,10 @@ Only files that no version references are deleted, so every reference keeps work
 - **Artifact page**: rendered **Preview**, **Source** (JSON pretty-printing, CSV as a table), **History** of every version,
   and **Compare** for a line diff between any two versions. Copy a pinned reference (`project/artifact@v3`), edit tags
   inline, upload a new version.
+- **Share** (editors): public links to one artifact for people without an account, following the latest version or
+  pinned to one, optionally expiring, with view counts. Links open on the preview origin, isolated like previews.
+- **Comments** on every artifact, each noting the version it was about. Anyone who can view can comment; authors
+  edit and delete their own, project owners can delete any (audited). Claude sees them through `get_artifact`.
 - **Search** across all projects, with highlighted matches. **Tags** shows the shared vocabulary; admins can rename
   (merge) or delete tags. **Settings** has your profile, password and API tokens. **Admin** has users, invites, the audit log, and
   **System**: backups, storage use and cleanup, and versions.
@@ -117,6 +121,9 @@ Artifacts are code written for someone else's browser tab, so they're treated as
   they import load from public CDNs (esm.sh, unpkg, jsDelivr). **Mermaid** loads from jsDelivr. **Markdown** is rendered
   on the server with scripts forbidden; **SVG** and images are shown as `<img>`, where scripts never run.
 - The app's own pages send a strict CSP that permits framing only the preview origin.
+- **Share links** (`PREVIEW_URL/s/…`) use the same isolation: the outer page is ours and runs no scripts, the artifact
+  renders in a sandboxed frame, downloads are always attachments, and nothing is cached or indexed, so turning a link off
+  takes effect on the next load.
 
 React previews need those CDNs to be reachable from the viewer's browser. Imports of app-local files
 (`@/components/...`) can't be resolved and show a clear error instead.
@@ -150,6 +157,7 @@ token gives search and read access only. Requests that carry an `Origin` header 
 | `search_artifacts` | Full-text search with project, tag and type filters; matches are marked «like this» |
 | `get_artifact` | Content and metadata by reference (`project/slug` or `project/slug@v3`); text only, binary returns metadata |
 | `tag_artifact` | Add and remove tags |
+| `comment_on_artifact` | Reply in an artifact's discussion (`get_artifact` returns the latest 50 comments) |
 | `list_tags` | Tag vocabulary with counts |
 
 ### OAuth details
@@ -248,6 +256,8 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET projects/:p/artifacts/:a/content?v=N` | Raw bytes (latest version without `v`) |
 | `GET projects/:p/artifacts/:a/preview?v=N` | `{ url, version, expiresAt }`: a one-hour signed link to the rendered preview |
 | `PUT/POST projects/:p/artifacts/:a/tags` · `DELETE …/tags/:tag` | Replace / add / remove tags |
+| `GET/POST projects/:p/artifacts/:a/shares` · `DELETE …/shares/:id` | Editors: share links `{ version?: number \| null, expiresInDays?: number \| null }` / turn one off |
+| `GET/POST projects/:p/artifacts/:a/comments` · `PATCH/DELETE …/comments/:id` | Discussion `{ body, version? }`; edit your own; delete your own or, as owner, any |
 | `GET search` | `q, project, tag (repeatable; all must match), type, author, updatedSince, updatedBefore, deleted, limit, offset` |
 | `GET resolve?ref=` | Resolve a reference |
 | `GET tags?prefix=` · `PATCH/DELETE tags/:tag` | Tag vocabulary with counts / admin rename (merges) or delete |
