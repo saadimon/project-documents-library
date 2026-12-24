@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router";
-import { api, type User } from "../api";
+import { api, ssoStartUrl, type User } from "../api";
 import { Button, ErrorBox, Field, Spinner } from "../components/ui";
 import { useAuthStatus, useMe } from "../queries";
 
@@ -18,6 +18,18 @@ export function AuthCard({ title, intro, children }: { title: string; intro?: st
         {children}
       </div>
     </main>
+  );
+}
+
+/** The single sign-on button, with an "or" rule above the password form it sits on. */
+function SsoButton({ label, params }: { label: string; params: Parameters<typeof ssoStartUrl>[0] }) {
+  return (
+    <>
+      <a className="btn btn-secondary btn-block" href={ssoStartUrl(params)}>
+        {label}
+      </a>
+      <div className="auth-or">or</div>
+    </>
   );
 }
 
@@ -46,6 +58,7 @@ export function LoginPage() {
   const status = useAuthStatus();
   const done = useSignedIn();
   const returnTo = useReturnTo();
+  const ssoError = useSearchParams()[0].get("sso_error");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const login = useMutation({
@@ -62,6 +75,8 @@ export function LoginPage() {
   };
   return (
     <AuthCard title="Sign in">
+      <ErrorBox error={ssoError} />
+      {status.data?.sso && <SsoButton label={`Sign in with ${status.data.sso.name}`} params={{ returnTo }} />}
       <form className="form" onSubmit={submit}>
         <Field label="Email">
           {(id) => <input id={id} className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />}
@@ -119,6 +134,7 @@ export function SetupPage() {
   if (!status.data?.needsSetup) return <Navigate to="/login" replace />;
   return (
     <AuthCard title="Set up your workspace" intro="Create the first account. It becomes the workspace admin, who invites everyone else.">
+      {status.data.sso && <SsoButton label={`Continue with ${status.data.sso.name}`} params={{}} />}
       <RegisterForm submitLabel="Create admin account" />
     </AuthCard>
   );
@@ -126,6 +142,7 @@ export function SetupPage() {
 
 export function RegisterPage() {
   const [params] = useSearchParams();
+  const status = useAuthStatus();
   const invite = params.get("invite");
   if (!invite) {
     return (
@@ -136,6 +153,7 @@ export function RegisterPage() {
   }
   return (
     <AuthCard title="Join the workspace" intro="You've been invited. Create your account to continue.">
+      {status.data?.sso && <SsoButton label={`Continue with ${status.data.sso.name}`} params={{ invite }} />}
       <RegisterForm inviteToken={invite} submitLabel="Create account" />
     </AuthCard>
   );

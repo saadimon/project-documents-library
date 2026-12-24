@@ -43,6 +43,22 @@ export interface Me {
   user: User;
   via: "session" | "token";
   readOnly: boolean;
+  /** False for accounts created through single sign-on that never set a password. */
+  hasPassword: boolean;
+  /** The connected single sign-on account, when SSO is configured and connected. */
+  sso: { email: string | null; connectedAt: string; lastLoginAt: string | null } | null;
+}
+
+export interface AuthStatus {
+  needsSetup: boolean;
+  /** Set when single sign-on is configured: the provider's display name. */
+  sso: { name: string } | null;
+}
+
+/** Starts single sign-on: a full-page navigation, since the provider's login page takes over. */
+export function ssoStartUrl(params: { returnTo?: string; invite?: string; mode?: "link" }): string {
+  const q = new URLSearchParams(Object.entries(params).filter((e): e is [string, string] => Boolean(e[1])));
+  return `/api/auth/oidc/start?${q}`;
 }
 
 export interface Project {

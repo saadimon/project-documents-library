@@ -1348,6 +1348,20 @@ mark {
   box-shadow: var(--shadow);
 }
 
+.auth-or {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+.auth-or::before,
+.auth-or::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+
 /* ---------------------------------------------------------- responsive */
 @media (max-width: 960px) {
   .home-grid {

@@ -1,7 +1,9 @@
 import { Hono } from "hono";
-import { deleteCookie, setCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { publicUser, type Ctx } from "../../services/context.js";
+import { AppError } from "../../lib/errors.js";
+import * as oidc from "../../services/oidc.js";
 import * as users from "../../services/users.js";
 import { actorOf, SESSION_COOKIE, type C, type Env } from "../env.js";
 import { clientIp, RateLimiter } from "../middleware.js";
@@ -26,7 +28,9 @@ export function authRoutes(ctx: Ctx) {
     });
 
   /** Whether the workspace still needs its first (admin) account. */
-  app.get("/status", (c) => c.json({ needsSetup: users.userCount(ctx) === 0 }));
+  app.get("/status", (c) =>
+    c.json({ needsSetup: users.userCount(ctx) === 0, sso: ctx.config.oidc ? { name: ctx.config.oidc.name } : null }),
+  );
 
   app.post("/register", async (c) => {
     const input = await body(
@@ -63,7 +67,13 @@ export function authRoutes(ctx: Ctx) {
 
   app.get("/me", (c) => {
     const actor = actorOf(c);
-    return c.json({ user: publicUser(actor.user), via: actor.via, readOnly: actor.readOnly });
+    return c.json({
+      user: publicUser(actor.user),
+      via: actor.via,
+      readOnly: actor.readOnly,
+      hasPassword: actor.user.password_hash !== "",
+      sso: oidc.identityOf(ctx, actor),
+    });
   });
 
   app.patch("/me", async (c) => {
@@ -74,7 +84,8 @@ export function authRoutes(ctx: Ctx) {
 
   app.post("/password", async (c) => {
     const actor = actorOf(c);
-    const input = await body(c, z.object({ currentPassword: password, newPassword: password }));
+    // currentPassword is empty for accounts created through SSO, which have none yet.
+    const input = await body(c, z.object({ currentPassword: z.string().max(256).default(""), newPassword: password }));
     limiter.hit(`password:${actor.user.id}`);
     await users.changePassword(
       ctx,
@@ -83,6 +94,50 @@ export function authRoutes(ctx: Ctx) {
       input.newPassword,
       c.get("sessionToken") ?? undefined,
     );
+    return c.body(null, 204);
+  });
+
+  // ------------------------------------------------------------ single sign-on
+  // The provider redirects the browser here, so these are plain GETs that answer with redirects.
+  // Errors go back to the page that started, as ?sso_error=, for the UI to show.
+  const flowCookie = { httpOnly: true, secure, sameSite: "Lax" as const, path: "/api/auth/oidc" };
+  const failTo = (page: string, err: unknown) => {
+    if (!(err instanceof AppError)) throw err;
+    return `${page}?sso_error=${encodeURIComponent(err.message)}`;
+  };
+
+  app.get("/oidc/start", async (c) => {
+    const mode = c.req.query("mode") === "link" ? "link" : "login";
+    try {
+      const flow = await oidc.beginSignIn(ctx, {
+        mode,
+        returnTo: c.req.query("returnTo"),
+        invite: c.req.query("invite"),
+        actor: c.get("actor"),
+      });
+      setCookie(c, oidc.OIDC_COOKIE, flow.cookie, { ...flowCookie, maxAge: flow.maxAgeSeconds });
+      return c.redirect(flow.url);
+    } catch (err) {
+      return c.redirect(failTo(mode === "link" ? "/settings" : "/login", err));
+    }
+  });
+
+  app.get("/oidc/callback", async (c) => {
+    const cookie = getCookie(c, oidc.OIDC_COOKIE);
+    deleteCookie(c, oidc.OIDC_COOKIE, flowCookie);
+    const mode = oidc.flowMode(ctx, cookie);
+    try {
+      const done = await oidc.completeSignIn(ctx, cookie, c.req.query(), c.get("actor"));
+      if (done.mode === "link") return c.redirect("/settings?sso=connected");
+      startSession(c, users.createSession(ctx, done.user.id));
+      return c.redirect(done.returnTo);
+    } catch (err) {
+      return c.redirect(failTo(mode === "link" ? "/settings" : "/login", err));
+    }
+  });
+
+  app.delete("/oidc/identity", (c) => {
+    oidc.disconnectIdentity(ctx, actorOf(c));
     return c.body(null, 204);
   });
 

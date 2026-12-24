@@ -10,11 +10,11 @@ afterEach(() => env.cleanup());
 describe("registration and invites", () => {
   it("makes the first user admin and then requires an invite", async () => {
     const anon = new Client(env.app);
-    expect((await anon.get("/api/auth/status")).body).toEqual({ needsSetup: true });
+    expect((await anon.get("/api/auth/status")).body).toMatchObject({ needsSetup: true });
 
     const { client: admin, user } = await setupAdmin(env.app);
     expect(user.role).toBe("admin");
-    expect((await anon.get("/api/auth/status")).body).toEqual({ needsSetup: false });
+    expect((await anon.get("/api/auth/status")).body).toMatchObject({ needsSetup: false });
     expect((await admin.get("/api/auth/me")).body.user.email).toBe("admin@example.com");
 
     const noInvite = await new Client(env.app).post("/api/auth/register", {

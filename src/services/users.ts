@@ -54,19 +54,27 @@ interface InviteRow {
   created_at: string;
 }
 
-/**
- * The first user to register becomes the workspace admin and needs no invite.
- * Everyone after that needs a valid invite token.
- */
 export async function register(
   ctx: Ctx,
   input: { email: string; name: string; password: string; inviteToken?: string | undefined },
 ) {
   assertPasswordPolicy(input.password);
   const passwordHash = await hashPassword(input.password);
-  const email = input.email.trim();
+  return publicUser(createAccount(ctx, { ...input, passwordHash }, "password"));
+}
 
-  const user = transaction(ctx.db, () => {
+/**
+ * The first user to register becomes the workspace admin and needs no invite.
+ * Everyone after that needs a valid invite token. An empty passwordHash makes an
+ * account that only signs in through SSO.
+ */
+export function createAccount(
+  ctx: Ctx,
+  input: { email: string; name: string; passwordHash: string; inviteToken?: string | undefined },
+  via: "password" | "oidc",
+): UserRow {
+  const email = input.email.trim();
+  return transaction(ctx.db, () => {
     const first = userCount(ctx) === 0;
     let role: UserRole = "admin";
     let invite: InviteRow | undefined;
@@ -92,7 +100,7 @@ export async function register(
       id: newId(),
       email,
       name: input.name.trim(),
-      password_hash: passwordHash,
+      password_hash: input.passwordHash,
       role,
       disabled: 0,
       created_at: now(),
@@ -113,19 +121,20 @@ export async function register(
     }
     audit(ctx, { user: row }, "user.register", "user", row.id, {
       role,
+      via,
       viaInvite: invite?.id ?? null,
     });
     return row;
   });
-  return publicUser(user);
 }
 
 // --------------------------------------------------------------------- sessions
 
 export async function login(ctx: Ctx, email: string, password: string) {
   const user = one<UserRow>(ctx.db, "SELECT * FROM users WHERE email = ?", email.trim());
-  // Always run a hash comparison so response time does not reveal whether the email exists.
-  const ok = await verifyPassword(password, user?.password_hash ?? (await getDummyHash()));
+  // Always run a hash comparison, so response time does not reveal whether the email exists
+  // or belongs to an SSO-only account (empty hash).
+  const ok = await verifyPassword(password, user?.password_hash || (await getDummyHash()));
   if (!user || !ok) throw unauthorized("Invalid email or password");
   if (user.disabled) throw forbidden("This account is disabled");
   const token = createSession(ctx, user.id);
@@ -180,7 +189,8 @@ export async function changePassword(
 ) {
   requireWritable(actor);
   if (actor.via !== "session") throw forbidden("Passwords can only be changed from a signed-in session");
-  if (!(await verifyPassword(current, actor.user.password_hash))) {
+  // Accounts created through SSO have no password yet; they set one without a current password.
+  if (actor.user.password_hash !== "" && !(await verifyPassword(current, actor.user.password_hash))) {
     throw new AppError(400, "invalid_password", "Current password is incorrect");
   }
   assertPasswordPolicy(next);

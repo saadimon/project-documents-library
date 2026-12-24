@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { api, type ApiToken, type Connection } from "../api";
+import { useSearchParams } from "react-router";
+import { api, ssoStartUrl, type ApiToken, type Connection } from "../api";
 import { Badge, Button, ConfirmDialog, CopyButton, ErrorBox, Field, PageHeader, Spinner, Time } from "../components/ui";
-import { useConnections, useMe, useTokens } from "../queries";
+import { useAuthStatus, useConnections, useMe, useTokens } from "../queries";
 
 function Profile() {
   const { data: me } = useMe();
@@ -42,15 +43,21 @@ function Profile() {
 }
 
 function Password() {
+  const qc = useQueryClient();
+  const { data: me } = useMe();
+  const status = useAuthStatus();
+  const hasPassword = me?.hasPassword ?? true;
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
-  const [done, setDone] = useState(false);
+  // Decided on success: refreshing "me" flips hasPassword right after a first password is set.
+  const [done, setDone] = useState<string | null>(null);
   const change = useMutation({
     mutationFn: () => api.post("/auth/password", { currentPassword: current, newPassword: next }),
     onSuccess: () => {
       setCurrent("");
       setNext("");
-      setDone(true);
+      setDone(hasPassword ? "Password changed" : "Password set");
+      void qc.invalidateQueries({ queryKey: ["me"] });
     },
   });
   return (
@@ -58,25 +65,74 @@ function Password() {
       className="form card card-pad"
       onSubmit={(e) => {
         e.preventDefault();
-        setDone(false);
+        setDone(null);
         change.mutate();
       }}
     >
       <h2>Password</h2>
-      <Field label="Current password">
-        {(id) => <input id={id} className="input" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />}
-      </Field>
+      {hasPassword ? (
+        <Field label="Current password">
+          {(id) => <input id={id} className="input" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />}
+        </Field>
+      ) : (
+        <p className="muted small">
+          You sign in with {status.data?.sso?.name ?? "single sign-on"}. Set a password to also sign in without it, for example while the provider
+          is down.
+        </p>
+      )}
       <Field label="New password" hint="At least 8 characters. Changing it signs you out everywhere else.">
         {(id) => <input id={id} className="input" type="password" autoComplete="new-password" minLength={8} value={next} onChange={(e) => setNext(e.target.value)} required />}
       </Field>
       <ErrorBox error={change.error} />
       <div className="form-actions">
-        {done && <span className="muted small">Password changed</span>}
+        {done && <span className="muted small">{done}</span>}
         <Button type="submit" variant="primary" busy={change.isPending}>
-          Change password
+          {hasPassword ? "Change password" : "Set password"}
         </Button>
       </div>
     </form>
+  );
+}
+
+/** The connection to the single sign-on provider, when one is configured. */
+function SingleSignOn({ name }: { name: string }) {
+  const qc = useQueryClient();
+  const { data: me } = useMe();
+  const [params] = useSearchParams();
+  const disconnect = useMutation({
+    mutationFn: () => api.delete("/auth/oidc/identity"),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["me"] }),
+  });
+  const sso = me?.sso;
+  return (
+    <section className="card card-pad form">
+      <h2>Single sign-on</h2>
+      <ErrorBox error={params.get("sso_error")} />
+      {sso ? (
+        <>
+          <p>
+            Connected to {name}
+            {sso.email && <> as <strong>{sso.email}</strong></>}. You can sign in with {name} instead of your password.
+          </p>
+          <ErrorBox error={disconnect.error} />
+          <div className="form-actions">
+            {params.get("sso") === "connected" && <span className="muted small">Connected</span>}
+            <Button onClick={() => disconnect.mutate()} busy={disconnect.isPending} disabled={!me?.hasPassword} title={me?.hasPassword ? undefined : "Set a password first"}>
+              Disconnect
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="muted">Connect your {name} account to sign in with it instead of your password.</p>
+          <div className="form-actions">
+            <a className="btn btn-secondary" href={ssoStartUrl({ mode: "link" })}>
+              Connect {name}
+            </a>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -286,6 +342,7 @@ function ConnectedApps() {
 
 export function SettingsPage() {
   const { data: me } = useMe();
+  const status = useAuthStatus();
   if (!me) return <Spinner />;
   return (
     <div className="page page-narrow">
@@ -293,6 +350,7 @@ export function SettingsPage() {
       <div className="stack">
         <Profile />
         {me.via === "session" && <Password />}
+        {me.via === "session" && status.data?.sso && <SingleSignOn name={status.data.sso.name} />}
         {me.via === "session" && <Tokens />}
         {me.via === "session" && <ConnectedApps />}
       </div>

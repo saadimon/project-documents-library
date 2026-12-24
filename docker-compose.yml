@@ -14,6 +14,11 @@ services:
       PREVIEW_URL: ${PREVIEW_URL:-http://localhost:8081}
       # Set to 1 behind a reverse proxy, so sign-in rate limits see visitors' addresses.
       TRUST_PROXY: ${TRUST_PROXY:-}
+      # Single sign-on with any OpenID Connect provider (see README "Single sign-on").
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_NAME: ${OIDC_NAME:-}
       # Semantic search: set EMBEDDINGS_URL=http://ollama:11434 and start with --profile semantic.
       EMBEDDINGS_URL: ${EMBEDDINGS_URL:-}
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-}

@@ -27,6 +27,11 @@ export interface Config {
    * LocalAI, TEI) and the model to use. null leaves search keyword-only.
    */
   embeddings: { url: string; model: string } | null;
+  /**
+   * Single sign-on through an OpenID Connect provider (Authentik, Authelia, Keycloak,
+   * Pocket ID, Google…), registered as a confidential client. null: passwords only.
+   */
+  oidc: { issuer: string; clientId: string; clientSecret: string; name: string } | null;
 }
 
 function str(name: string): string | undefined {
@@ -52,6 +57,17 @@ function url(name: string, value: string): string {
     throw new Error(`${name} must be an absolute URL, got "${value}"`);
   }
   return trimmed;
+}
+
+function oidcConfig(): Config["oidc"] {
+  const issuer = str("OIDC_ISSUER");
+  if (!issuer) return null;
+  const clientId = str("OIDC_CLIENT_ID");
+  const clientSecret = str("OIDC_CLIENT_SECRET");
+  if (!clientId || !clientSecret) throw new Error("OIDC_ISSUER needs OIDC_CLIENT_ID and OIDC_CLIENT_SECRET");
+  // Issuers are compared exactly with the ID token's iss claim, so keep the value as given
+  // apart from a trailing slash, which providers disagree on.
+  return { issuer: url("OIDC_ISSUER", issuer), clientId, clientSecret, name: str("OIDC_NAME") ?? "SSO" };
 }
 
 /** Reads the signing key from DATA_DIR/secret.key, creating it on first start. */
@@ -99,6 +115,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     embeddings: str("EMBEDDINGS_URL")
       ? { url: url("EMBEDDINGS_URL", str("EMBEDDINGS_URL")!), model: str("EMBEDDINGS_MODEL") ?? "nomic-embed-text" }
       : null,
+    oidc: oidcConfig(),
     webDir: path.resolve(str("WEB_DIR") ?? path.join(here, "web")),
     ...overrides,
     previewPort,

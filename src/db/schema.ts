@@ -227,4 +227,19 @@ export const migrations: string[] = [
     embedded_at TEXT NOT NULL
   );
   `,
+
+  // 5: Single sign-on. Which identity-provider account (issuer + subject) signs in as which user.
+  // Users created through SSO have an empty password_hash, which no password matches.
+  `
+  CREATE TABLE user_identities (
+    issuer        TEXT NOT NULL,
+    subject       TEXT NOT NULL,
+    user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    email         TEXT,                   -- as the provider reported it, for display
+    created_at    TEXT NOT NULL,
+    last_login_at TEXT,
+    PRIMARY KEY (issuer, subject),
+    UNIQUE (user_id, issuer)
+  );
+  `,
 ];

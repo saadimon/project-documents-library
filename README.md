@@ -4,7 +4,7 @@ A self-hosted library for the artifacts Claude generates (HTML pages, React comp
 Markdown, diagrams, SVGs, code), organized by project, versioned, tagged and searchable.
 
 **Status: phase 5 in progress.** Done: core API, web UI, MCP server with OAuth (works as a Claude connector), CLI, Docker
-image, backups, share links, comments, semantic search. Next: single sign-on.
+image, backups, share links, comments, semantic search and single sign-on.
 
 ## Run it
 
@@ -86,6 +86,36 @@ docker compose up -d
 ```
 
 Without Docker, extract into an empty `DATA_DIR`: `tar -xzf backup.tar.gz -C ./data`.
+
+### Single sign-on
+
+People can sign in through any OpenID Connect provider, such as Authentik, Authelia, Keycloak, Pocket ID or Google,
+next to (not instead of) passwords. In the provider, register a confidential client for this app:
+
+- **Redirect URI:** `<BASE_URL>/api/auth/oidc/callback`, e.g. `https://artifacts.example.com/api/auth/oidc/callback`
+- **Scopes:** `openid email profile`
+- **Signing:** RS256, ES256 or EdDSA (the usual defaults)
+
+Then add to `.env` and run `docker compose up -d`:
+
+```sh
+OIDC_ISSUER=https://auth.example.com/application/o/artifacts   # the provider's issuer URL
+OIDC_CLIENT_ID=…
+OIDC_CLIENT_SECRET=…
+OIDC_NAME=Authentik                                            # the button says "Sign in with Authentik"
+```
+
+The provider proves who someone is, and this app's invites still decide who gets in:
+
+- **Existing users** are matched by email, if the provider marks it verified. Otherwise they sign in with their password
+  once and connect the provider in **Settings**. After that, the connection holds even if their email changes.
+- **New people** open an invite link and choose **Continue with …**. The account gets the invite's role and no password;
+  they can set one later in Settings. On a new workspace, the first person can also set it up this way and becomes the admin.
+- **Anyone else** the provider lets through is refused with "ask an admin for an invite". Disabled users stay out.
+
+ID tokens are checked against the provider's published keys (plus issuer, audience, expiry, nonce and PKCE), so
+it's safe to reach the provider over plain HTTP inside your network, e.g. `OIDC_ISSUER=http://authentik:9000/…`.
+The issuer must still be an address both the server and your browser can reach.
 
 ### Semantic search
 
@@ -240,20 +270,22 @@ aren't valid UTF-8 are uploaded as base64.
 
 Private projects are invisible to non-members, and their API routes return 404, not 403.
 
-**Authentication** uses a session cookie for the browser, or `Authorization: Bearer cac_…` for scripts and MCP.
+**Authentication** uses a session cookie for the browser (from a password or [single sign-on](#single-sign-on)), or `Authorization: Bearer cac_…` for scripts and MCP.
 Create tokens at `POST /api/auth/tokens`. A token is shown once, stored only as a hash, and can be made read-only.
 
 ## API
 
-All routes are under `/api` and need authentication, except `auth/status`, `auth/register`, `auth/login` and
-`GET /healthz`. Errors look like `{ "error": { "code", "message", "details"? } }`.
+All routes are under `/api` and need authentication, except `auth/status`, `auth/register`, `auth/login`,
+`auth/oidc/start`, `auth/oidc/callback` and `GET /healthz`. Errors look like `{ "error": { "code", "message", "details"? } }`.
 
 | Method & path | Purpose |
 |---|---|
-| `GET auth/status` | `{ needsSetup }`: true until the first account exists |
+| `GET auth/status` | `{ needsSetup, sso }`: needsSetup is true until the first account exists; sso is `{ name }` when single sign-on is configured |
 | `POST auth/register` | `{ email, name, password, inviteToken? }` |
 | `POST auth/login` · `POST auth/logout` · `GET/PATCH auth/me` | Session |
-| `POST auth/password` | `{ currentPassword, newPassword }`; signs out your other sessions |
+| `POST auth/password` | `{ currentPassword, newPassword }`; signs out your other sessions. Accounts without a password set one with an empty `currentPassword` |
+| `GET auth/oidc/start` · `GET auth/oidc/callback` | Browser redirects for single sign-on. `start` takes `returnTo`, `invite`, or `mode=link` to connect the signed-in user |
+| `DELETE auth/oidc/identity` | Disconnect single sign-on (only once the account has a password) |
 | `GET/POST auth/tokens` · `DELETE auth/tokens/:id` | Personal API tokens `{ name, readOnly? }` |
 | `GET admin/directory` | Active users (any member), for adding project members |
 | `GET admin/users` · `PATCH admin/users/:id` | Admin: `{ name?, role?, disabled? }` |

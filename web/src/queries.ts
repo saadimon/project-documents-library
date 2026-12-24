@@ -10,6 +10,7 @@ import {
   type ArtifactDetail,
   type ArtifactType,
   type AuditEntry,
+  type AuthStatus,
   type Connection,
   type Invite,
   type Me,
@@ -42,7 +43,7 @@ export function useMe() {
 export function useAuthStatus() {
   return useQuery({
     queryKey: ["auth-status"],
-    queryFn: () => api.get<{ needsSetup: boolean }>("/auth/status"),
+    queryFn: () => api.get<AuthStatus>("/auth/status"),
   });
 }
 
