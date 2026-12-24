@@ -207,4 +207,24 @@ export const migrations: string[] = [
   );
   CREATE INDEX comments_artifact ON comments(artifact_id, created_at);
   `,
+
+  // 4: Semantic search. Chunks of each artifact's text with their embeddings.
+  `
+  CREATE TABLE artifact_chunks (
+    artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    chunk       INTEGER NOT NULL,
+    text        TEXT NOT NULL,
+    embedding   BLOB NOT NULL,            -- float32, unit length
+    PRIMARY KEY (artifact_id, chunk)
+  );
+
+  -- Which model embedded each artifact, from which state of it. An artifact whose
+  -- updated_at or model no longer matches is re-embedded by the background indexer.
+  CREATE TABLE embedding_state (
+    artifact_id TEXT PRIMARY KEY REFERENCES artifacts(id) ON DELETE CASCADE,
+    model       TEXT NOT NULL,
+    source      TEXT NOT NULL,            -- artifacts.updated_at when embedded
+    embedded_at TEXT NOT NULL
+  );
+  `,
 ];

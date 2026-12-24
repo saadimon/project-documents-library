@@ -6,6 +6,7 @@ import type { ArtifactRow } from "./artifacts.js";
 import type { Actor, Ctx } from "./context.js";
 import { loadProject, VISIBLE_SQL, visibleParams } from "./projects.js";
 import { tagsOf } from "./tags.js";
+import { embed, embeddingsEnabled, minSimilarity, vectorSearch } from "./embeddings.js";
 import { userSummary } from "./users.js";
 
 /**
@@ -77,9 +78,11 @@ export function toFtsQuery(q: string): string | null {
   return words.map((w) => `"${w}"*`).join(" ");
 }
 
-export function searchArtifacts(ctx: Ctx, actor: Actor, f: SearchFilters) {
-  const limit = Math.min(Math.max(f.limit ?? 50, 1), 200);
-  const offset = Math.max(f.offset ?? 0, 0);
+/**
+ * Visibility and filter conditions over `a` (artifacts) and `p` (projects). Keyword and
+ * semantic search both use exactly these, so neither can surface what the other hides.
+ */
+function filterConditions(ctx: Ctx, actor: Actor, f: SearchFilters): { where: string[]; params: Param[] } {
   const where: string[] = [VISIBLE_SQL];
   const params: Param[] = [...visibleParams(actor)];
 
@@ -118,31 +121,14 @@ export function searchArtifacts(ctx: Ctx, actor: Actor, f: SearchFilters) {
     where.push("a.updated_at < ?");
     params.push(f.updatedBefore);
   }
+  return { where, params };
+}
 
-  const fts = f.q ? toFtsQuery(f.q) : null;
-  let from = "artifacts a JOIN projects p ON p.id = a.project_id";
-  let select = "a.*, p.slug AS project_slug, NULL AS snippet";
-  let order = "a.updated_at DESC, a.id";
-  if (fts) {
-    from += " JOIN artifacts_fts f ON f.artifact_id = a.id";
-    select = "a.*, p.slug AS project_slug, snippet(artifacts_fts, -1, char(57344), char(57345), '…', 16) AS snippet";
-    where.push("artifacts_fts MATCH ?");
-    params.push(fts);
-    order = "bm25(artifacts_fts, 10.0, 4.0, 1.0), a.updated_at DESC";
-  } else if (f.q && f.q.trim()) {
-    // Only punctuation was given: nothing can match.
-    return { items: [], nextOffset: null };
-  }
+type ResultRow = ArtifactRow & { project_slug: string };
+type MatchKind = "keyword" | "meaning" | "both";
 
-  const rows = all<ArtifactRow & { project_slug: string; snippet: string | null }>(
-    ctx.db,
-    `SELECT ${select} FROM ${from} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`,
-    ...params,
-    limit + 1,
-    offset,
-  );
-  const more = rows.length > limit;
-  const items = rows.slice(0, limit).map((r) => ({
+function toItem(ctx: Ctx, r: ResultRow, snippet: SnippetSegment[] | null, match?: MatchKind) {
+  return {
     id: r.id,
     ref: formatRef(r.project_slug, r.slug),
     project: r.project_slug,
@@ -155,7 +141,103 @@ export function searchArtifacts(ctx: Ctx, actor: Actor, f: SearchFilters) {
     createdBy: userSummary(ctx, r.created_by),
     updatedAt: r.updated_at,
     deleted: r.deleted_at !== null,
-    ...(r.snippet ? { snippet: snippetSegments(r.snippet) } : {}),
-  }));
+    ...(snippet ? { snippet } : {}),
+    ...(match ? { match } : {}),
+  };
+}
+
+/** Results with a text query when semantic search is on. Null if the embeddings server failed. */
+async function hybridSearch(ctx: Ctx, q: string, fts: string, where: string[], params: Param[], limit: number, offset: number) {
+  let query: Float32Array;
+  try {
+    [query] = (await embed(ctx, [q], "query")) as [Float32Array];
+  } catch {
+    return null; // keep search working with keywords alone
+  }
+  const keyword = all<{ id: string; snippet: string }>(
+    ctx.db,
+    `SELECT a.id, snippet(artifacts_fts, -1, char(57344), char(57345), '…', 16) AS snippet
+     FROM artifacts a JOIN projects p ON p.id = a.project_id JOIN artifacts_fts f ON f.artifact_id = a.id
+     WHERE ${[...where, "artifacts_fts MATCH ?"].join(" AND ")}
+     ORDER BY bm25(artifacts_fts, 10.0, 4.0, 1.0), a.updated_at DESC LIMIT ?`,
+    ...params,
+    fts,
+    FUSION_DEPTH,
+  );
+  const semantic = vectorSearch(ctx, query, where, params, minSimilarity(ctx), FUSION_DEPTH);
+
+  // Reciprocal rank fusion: robust to the two scores being on unrelated scales.
+  const fused = new Map<string, { score: number; snippet?: string; chunk?: string; keyword: boolean; meaning: boolean }>();
+  keyword.forEach((k, rank) => fused.set(k.id, { score: 1 / (RRF_K + rank + 1), snippet: k.snippet, keyword: true, meaning: false }));
+  semantic.forEach((s, rank) => {
+    const hit = fused.get(s.artifactId) ?? { score: 0, keyword: false, meaning: false };
+    hit.score += 1 / (RRF_K + rank + 1);
+    hit.meaning = true;
+    hit.chunk ??= s.text;
+    fused.set(s.artifactId, hit);
+  });
+  const ranked = [...fused.entries()].sort((a, b) => b[1].score - a[1].score);
+  const page = ranked.slice(offset, offset + limit);
+  if (!page.length) return { items: [], nextOffset: null };
+  const rows = new Map(
+    all<ResultRow>(
+      ctx.db,
+      `SELECT a.*, p.slug AS project_slug FROM artifacts a JOIN projects p ON p.id = a.project_id WHERE a.id IN (${page.map(() => "?").join(", ")})`,
+      ...page.map(([id]) => id),
+    ).map((r) => [r.id, r]),
+  );
+  const items = page.map(([id, h]) =>
+    toItem(
+      ctx,
+      rows.get(id)!,
+      h.snippet ? snippetSegments(h.snippet) : h.chunk ? [{ text: excerpt(h.chunk), match: false }] : null,
+      h.keyword && h.meaning ? "both" : h.keyword ? "keyword" : "meaning",
+    ),
+  );
+  return { items, nextOffset: ranked.length > offset + limit ? offset + limit : null };
+}
+
+/** How deep each ranking goes before fusing. */
+const FUSION_DEPTH = 100;
+const RRF_K = 60;
+
+/** A chunk's body (after its title header), shortened for a result snippet. */
+function excerpt(chunk: string): string {
+  const body = chunk.slice(chunk.indexOf("\n\n") + 2).replace(/\s+/g, " ").trim();
+  return body.length > 220 ? `${body.slice(0, 220)}…` : body;
+}
+
+export async function searchArtifacts(ctx: Ctx, actor: Actor, f: SearchFilters) {
+  const limit = Math.min(Math.max(f.limit ?? 50, 1), 200);
+  const offset = Math.max(f.offset ?? 0, 0);
+  const { where, params } = filterConditions(ctx, actor, f);
+
+  const fts = f.q ? toFtsQuery(f.q) : null;
+  if (f.q && f.q.trim() && !fts) return { items: [], nextOffset: null }; // only punctuation: nothing can match
+  if (fts && embeddingsEnabled(ctx) && !f.deleted) {
+    const hybrid = await hybridSearch(ctx, f.q!.trim(), fts, where, params, limit, offset);
+    if (hybrid) return hybrid;
+  }
+
+  let from = "artifacts a JOIN projects p ON p.id = a.project_id";
+  let select = "a.*, p.slug AS project_slug, NULL AS snippet";
+  let order = "a.updated_at DESC, a.id";
+  if (fts) {
+    from += " JOIN artifacts_fts f ON f.artifact_id = a.id";
+    select = "a.*, p.slug AS project_slug, snippet(artifacts_fts, -1, char(57344), char(57345), '…', 16) AS snippet";
+    where.push("artifacts_fts MATCH ?");
+    params.push(fts);
+    order = "bm25(artifacts_fts, 10.0, 4.0, 1.0), a.updated_at DESC";
+  }
+
+  const rows = all<ResultRow & { snippet: string | null }>(
+    ctx.db,
+    `SELECT ${select} FROM ${from} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`,
+    ...params,
+    limit + 1,
+    offset,
+  );
+  const more = rows.length > limit;
+  const items = rows.slice(0, limit).map((r) => toItem(ctx, r, r.snippet ? snippetSegments(r.snippet) : null, fts ? "keyword" : undefined));
   return { items, nextOffset: more ? offset + limit : null };
 }

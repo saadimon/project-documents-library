@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { ArtifactSummary } from "../api";
 import { useArtifactSearch, type SearchFilters } from "../queries";
-import { Button, Empty, ErrorBox, Snippet, Spinner, TagChip, Time, TypeBadge } from "./ui";
+import { Badge, Button, Empty, ErrorBox, Snippet, Spinner, TagChip, Time, TypeBadge } from "./ui";
 
 export function artifactUrl(a: { project: string; slug: string }, version?: number) {
   return `/p/${a.project}/a/${a.slug}${version ? `?v=${version}` : ""}`;
@@ -24,6 +24,9 @@ function Row({
         <div className="artifact-row-title">
           {a.deleted ? <span className="title">{a.title}</span> : <Link className="title" to={artifactUrl(a)}>{a.title}</Link>}
           <TypeBadge type={a.type} />
+          {a.match === "meaning" && (
+            <Badge title="Found by meaning: it doesn't contain your search words">Related</Badge>
+          )}
         </div>
         <div className="artifact-row-meta">
           <code className="ref">{showProject ? a.ref : a.slug}</code>

@@ -145,11 +145,9 @@ export function projectRoutes(ctx: Ctx) {
   });
 
   // ------------------------------------------------------------------- artifacts
-  app.get("/:project/artifacts", (c) => {
+  app.get("/:project/artifacts", async (c) => {
     const q = query(c, searchQuery.omit({ project: true }));
-    return c.json(
-      searchArtifacts(ctx, actorOf(c), { ...toFilters(q), project: c.req.param("project") }),
-    );
+    return c.json(await searchArtifacts(ctx, actorOf(c), { ...toFilters(q), project: c.req.param("project") }));
   });
 
   /** Create a new artifact. The slug is derived from the title unless given. */

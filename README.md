@@ -4,7 +4,7 @@ A self-hosted library for the artifacts Claude generates (HTML pages, React comp
 Markdown, diagrams, SVGs, code), organized by project, versioned, tagged and searchable.
 
 **Status: phase 5 in progress.** Done: core API, web UI, MCP server with OAuth (works as a Claude connector), CLI, Docker
-image, backups, share links, comments. Next: single sign-on and semantic search.
+image, backups, share links, comments, semantic search. Next: single sign-on.
 
 ## Run it
 
@@ -87,6 +87,27 @@ docker compose up -d
 
 Without Docker, extract into an empty `DATA_DIR`: `tar -xzf backup.tar.gz -C ./data`.
 
+### Semantic search
+
+Keyword search is always on. To also find artifacts by meaning, so that "billing" finds an invoice template, run a
+local embeddings model with [Ollama](https://ollama.com). It's free, needs no GPU and keeps everything on your server:
+
+```sh
+# in .env
+EMBEDDINGS_URL=http://ollama:11434
+
+docker compose --profile semantic up -d
+docker compose exec ollama ollama pull nomic-embed-text    # once; about 275 MB
+```
+
+The app indexes existing artifacts in the background, then each new or edited one within seconds. **Admin → System**
+shows progress. Results found only by meaning carry a **Related** badge. While the embeddings server is unreachable,
+search falls back to keywords and indexing retries on its own.
+
+`nomic-embed-text` needs about 0.5 GB of RAM. `EMBEDDINGS_MODEL` picks another Ollama model, such as
+`mxbai-embed-large`; any server with an OpenAI-compatible `/v1/embeddings` endpoint works. Changing the model
+re-indexes everything. Without Docker, install Ollama and set `EMBEDDINGS_URL=http://localhost:11434`.
+
 ### Cleaning up storage
 
 Deleting a project removes its versions but leaves their files in `blobs/`, because other artifacts may share identical
@@ -154,7 +175,7 @@ token gives search and read access only. Requests that carry an `Origin` header 
 | `list_projects` | Projects you can see, with your role and artifact counts |
 | `create_project` | New project `{ name, slug?, description?, visibility? }` |
 | `save_artifact` | Save content to a project. With `slug`, adds a version (or creates it at that slug); identical content records nothing |
-| `search_artifacts` | Full-text search with project, tag and type filters; matches are marked «like this» |
+| `search_artifacts` | Full-text search with project, tag and type filters; matches are marked «like this». With semantic search on, also returns related artifacts, flagged `relatedByMeaning` |
 | `get_artifact` | Content and metadata by reference (`project/slug` or `project/slug@v3`); text only, binary returns metadata |
 | `tag_artifact` | Add and remove tags |
 | `comment_on_artifact` | Reply in an artifact's discussion (`get_artifact` returns the latest 50 comments) |
@@ -269,6 +290,11 @@ Send binary files such as images as base64.
 **Search** uses SQLite FTS5 over title, description and the latest version's text. Each word is matched as a
 prefix. Text searches return a `snippet` per result: the best passage as segments,
 `[{ "text": "the ", "match": false }, { "text": "invoice", "match": true }, …]`.
+
+With [semantic search](#semantic-search) on, the query is also embedded and compared with every artifact's passages
+(title, description and the latest version's text, in chunks of about 1,500 characters). The two rankings are merged
+with reciprocal rank fusion, and each result carries `match: "keyword" | "meaning" | "both"`. Filters and access
+rules apply to both in the same way.
 
 ## Security notes
 

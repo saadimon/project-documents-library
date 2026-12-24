@@ -80,6 +80,8 @@ export interface ArtifactSummary {
   deleted: boolean;
   /** Present for text searches: the best-matching passage, split into matched and plain parts. */
   snippet?: { text: string; match: boolean }[];
+  /** With semantic search on: whether this hit matched the words, the meaning, or both. */
+  match?: "keyword" | "meaning" | "both";
 }
 
 export interface Version {
@@ -181,6 +183,9 @@ export interface SystemReport {
   app: { version: string; node: string; sqlite: string; schemaVersion: number; uptimeSeconds: number; dataDir: string };
   counts: { users: number; projects: number; artifacts: number; versions: number };
   storage: { databaseBytes: number; blobCount: number; blobBytes: number; unreferencedCount: number; unreferencedBytes: number };
+  semanticSearch:
+    | { enabled: false }
+    | { enabled: true; model: string; server: string; indexed: number; pending: number; chunks: number; lastError: { message: string; at: string } | null };
 }
 
 export interface TagCount {

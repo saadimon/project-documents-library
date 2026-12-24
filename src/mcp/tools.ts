@@ -123,7 +123,8 @@ export const tools: Tool[] = [
     title: "Search artifacts",
     description:
       "Find artifacts across the projects you can see. Every filter is optional; with none, returns the most recently updated. " +
-      "Words in the query match as prefixes against titles, descriptions and content.",
+      "Words in the query match as prefixes against titles, descriptions and content. If the server has semantic search on, " +
+      "results also include artifacts related by meaning that share no words with the query (marked relatedByMeaning).",
     input: z.object({
       query: z.string().max(500).optional(),
       project: z.string().optional().describe("Limit to one project slug"),
@@ -132,8 +133,8 @@ export const tools: Tool[] = [
       limit: z.number().int().min(1).max(50).optional().describe("Default 20"),
     }),
     annotations: reads,
-    run: (ctx, actor, a) => {
-      const { items, nextOffset } = searchArtifacts(ctx, actor, {
+    run: async (ctx, actor, a) => {
+      const { items, nextOffset } = await searchArtifacts(ctx, actor, {
         q: a.query,
         project: a.project,
         tags: a.tags,
@@ -150,6 +151,7 @@ export const tools: Tool[] = [
           updatedAt: i.updatedAt,
           ...(i.description ? { description: i.description } : {}),
           ...(i.snippet ? { match: i.snippet.map((s) => (s.match ? `«${s.text}»` : s.text)).join("") } : {}),
+          ...(i.match === "meaning" ? { relatedByMeaning: true } : {}),
         })),
         more: nextOffset !== null,
       };

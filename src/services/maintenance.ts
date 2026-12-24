@@ -7,6 +7,7 @@ import { all, one } from "../db/query.js";
 import { conflict } from "../lib/errors.js";
 import { tarGz, type TarEntry } from "../lib/tar.js";
 import { audit } from "./audit.js";
+import { embeddingStatus } from "./embeddings.js";
 import type { Actor, Ctx } from "./context.js";
 import { requireAdmin, requireWritable } from "./users.js";
 
@@ -70,6 +71,7 @@ export function systemReport(ctx: Ctx, actor: Actor) {
       artifacts: count("artifacts"),
       versions: count("artifact_versions"),
     },
+    semanticSearch: embeddingStatus(ctx),
     storage: {
       databaseBytes: fileSize(dbFile) + fileSize(`${dbFile}-wal`),
       blobCount: blobs.count,

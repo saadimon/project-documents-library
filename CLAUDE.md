@@ -55,7 +55,9 @@ with the user, not changing course on your own. Rules marked *Fixed* have no bre
    happen (Postgres, S3). Don't build a second implementation, an interface with one implementation, or speculative
    config or flags until something actually needs them.
    *Revisit when:* rule 1's breakpoint is hit (move to Postgres), writes visibly queue on SQLite's lock (requests
-   waiting on `busy_timeout`), or blobs outgrow one disk or need off-host durability (move to S3).
+   waiting on `busy_timeout`), blobs outgrow one disk or need off-host durability (move to S3), or the embedding
+   index passes about 50k chunks and the brute-force scan in `services/embeddings.ts` measurably slows search
+   (move to `sqlite-vec`).
 5. **Build for the current phase.** Abstract only on the third real repetition. *Fixed;* the third repetition is
    the breakpoint.
 6. **Data is append-only.** Append new migrations; never edit a shipped one. Versions are immutable and blobs are

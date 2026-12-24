@@ -238,7 +238,7 @@ function SystemTab() {
   });
   if (system.isPending) return <Spinner />;
   if (system.isError) return <ErrorBox error={system.error} />;
-  const { app, counts, storage } = system.data;
+  const { app, counts, storage, semanticSearch: semantic } = system.data;
   return (
     <div className="stack settings-stack">
       <section className="card card-pad">
@@ -294,6 +294,44 @@ function SystemTab() {
           </>
         ) : (
           <p className="muted small">Every stored file belongs to a version; nothing to clean up.</p>
+        )}
+      </section>
+
+      <section className="card card-pad">
+        <h2>Semantic search</h2>
+        {semantic.enabled ? (
+          <>
+            <dl className="stats">
+              <div>
+                <dt>Model</dt>
+                <dd>{semantic.model}</dd>
+              </div>
+              <div>
+                <dt>Indexed</dt>
+                <dd>
+                  {pluralize(semantic.indexed, "artifact")} <span className="muted small">in {pluralize(semantic.chunks, "passage")}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>Waiting</dt>
+                <dd>{semantic.pending}</dd>
+              </div>
+            </dl>
+            {semantic.lastError ? (
+              <p className="error-box">
+                {semantic.lastError.message}, last tried <Time iso={semantic.lastError.at} />. Search uses keywords only until it's back; indexing retries on its own.
+              </p>
+            ) : (
+              <p className="muted small">
+                Embeddings come from <code>{semantic.server}</code>. New and edited artifacts are indexed in the background, usually within a few
+                seconds.
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="muted small">
+            Off. Search matches keywords only. To also find artifacts by meaning, set <code>EMBEDDINGS_URL</code> to an Ollama server (see the README).
+          </p>
         )}
       </section>
 

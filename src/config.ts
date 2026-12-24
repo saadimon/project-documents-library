@@ -22,6 +22,11 @@ export interface Config {
   maxArtifactBytes: number;
   /** Behind a reverse proxy: take the client address from X-Forwarded-For. */
   trustProxy: boolean;
+  /**
+   * Semantic search: an OpenAI-compatible embeddings server (Ollama, llama.cpp,
+   * LocalAI, TEI) and the model to use. null leaves search keyword-only.
+   */
+  embeddings: { url: string; model: string } | null;
 }
 
 function str(name: string): string | undefined {
@@ -91,6 +96,9 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     inviteTtlDays: int("INVITE_TTL_DAYS", 7),
     maxArtifactBytes: int("MAX_ARTIFACT_BYTES", 10 * 1024 * 1024),
     trustProxy: ["1", "true"].includes((str("TRUST_PROXY") ?? "").toLowerCase()),
+    embeddings: str("EMBEDDINGS_URL")
+      ? { url: url("EMBEDDINGS_URL", str("EMBEDDINGS_URL")!), model: str("EMBEDDINGS_MODEL") ?? "nomic-embed-text" }
+      : null,
     webDir: path.resolve(str("WEB_DIR") ?? path.join(here, "web")),
     ...overrides,
     previewPort,

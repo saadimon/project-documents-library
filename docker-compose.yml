@@ -14,11 +14,24 @@ services:
       PREVIEW_URL: ${PREVIEW_URL:-http://localhost:8081}
       # Set to 1 behind a reverse proxy, so sign-in rate limits see visitors' addresses.
       TRUST_PROXY: ${TRUST_PROXY:-}
+      # Semantic search: set EMBEDDINGS_URL=http://ollama:11434 and start with --profile semantic.
+      EMBEDDINGS_URL: ${EMBEDDINGS_URL:-}
+      EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-}
       # Optional: SECRET_KEY, SESSION_TTL_DAYS, INVITE_TTL_DAYS, MAX_ARTIFACT_BYTES
     volumes:
       - data:/data
     # Longer than the server's own 10 s drain, so shutdown finishes cleanly.
     stop_grace_period: 15s
 
+  # Optional embeddings server for semantic search; only started with --profile semantic.
+  # Not published on the host: the app reaches it as http://ollama:11434.
+  ollama:
+    image: ollama/ollama:latest
+    profiles: [semantic]
+    restart: unless-stopped
+    volumes:
+      - ollama:/root/.ollama
+
 volumes:
   data:
+  ollama:

@@ -13,7 +13,7 @@ import { searchQuery, toFilters } from "./projects.js";
 export function workspaceRoutes(ctx: Ctx) {
   const app = new Hono<Env>();
 
-  app.get("/search", (c) => c.json(searchArtifacts(ctx, actorOf(c), toFilters(query(c, searchQuery)))));
+  app.get("/search", async (c) => c.json(await searchArtifacts(ctx, actorOf(c), toFilters(query(c, searchQuery)))));
 
   /** GET /api/resolve?ref=project/artifact@v3 */
   app.get("/resolve", (c) => {

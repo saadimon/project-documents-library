@@ -5,6 +5,7 @@ import { loadConfig } from "./config.js";
 import { openDb } from "./db/index.js";
 import { createPreviewApp } from "./preview/app.js";
 import { BlobStore } from "./storage/blobs.js";
+import { embeddingsEnabled, startEmbeddingIndexer } from "./services/embeddings.js";
 import { purgeExpiredOAuth } from "./services/oauth.js";
 import { purgeExpiredSessions } from "./services/users.js";
 import type { Ctx } from "./services/context.js";
@@ -30,9 +31,12 @@ const preview = serve(
   (info) => console.log(`Previews listening on ${info.address}:${info.port} (public URL ${config.previewUrl})`),
 );
 console.log(`Data directory: ${config.dataDir}`);
+const stopIndexer = embeddingsEnabled(ctx) ? startEmbeddingIndexer(ctx) : () => {};
+if (config.embeddings) console.log(`Semantic search: ${config.embeddings.model} at ${config.embeddings.url}`);
 
 function shutdown(signal: string) {
   console.log(`${signal} received, shutting down`);
+  stopIndexer();
   let open = 2;
   const done = () => {
     if (--open > 0) return;
