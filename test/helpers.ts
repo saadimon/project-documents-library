@@ -12,7 +12,7 @@ export const BASE = "http://localhost:8080";
 export const PASSWORD = "correct horse battery";
 
 export function makeApp(overrides: Partial<Ctx["config"]> = {}) {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "cac-test-"));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "pdl-test-"));
   const config = loadConfig({ dataDir, baseUrl: BASE, ...overrides });
   const db = openDb(dataDir);
   const ctx: Ctx = { db, blobs: new BlobStore(dataDir), config };
@@ -58,8 +58,8 @@ export class Client {
     });
     const setCookie = res.headers.get("set-cookie");
     if (setCookie) {
-      const m = /cac_session=([^;]*)/.exec(setCookie);
-      if (m) this.cookie = m[1] ? `cac_session=${m[1]}` : null;
+      const m = /pdl_session=([^;]*)/.exec(setCookie);
+      if (m) this.cookie = m[1] ? `pdl_session=${m[1]}` : null;
     }
     const text = await res.text();
     let body: any = text;

@@ -1,23 +1,23 @@
 /**
- * Share links: read-only access to one artifact for people without an account.
+ * Share links: read-only access to one document for people without an account.
  * Shared pages are served by the preview server, on the preview origin, because
- * they render untrusted artifact content (CLAUDE.md rule 7).
+ * they render untrusted document content (CLAUDE.md rule 7).
  */
 import { randomBytes } from "node:crypto";
 import { now } from "../db/index.js";
 import { all, one, run } from "../db/query.js";
-import type { ArtifactType } from "../lib/artifact-types.js";
+import type { DocumentType } from "../lib/document-types.js";
 import { newId } from "../lib/crypto.js";
 import { badRequest, notFound } from "../lib/errors.js";
 import { formatRef } from "../lib/names.js";
-import { loadArtifact, type VersionRow } from "./artifacts.js";
+import { loadDocument, type VersionRow } from "./documents.js";
 import { audit } from "./audit.js";
 import type { Actor, Ctx } from "./context.js";
 import { userSummary } from "./users.js";
 
 interface ShareRow {
   id: string;
-  artifact_id: string;
+  document_id: string;
   token: string;
   version: number | null;
   created_by: string;
@@ -52,15 +52,15 @@ export function createShare(
   slug: string,
   opts: { version: number | null; expiresInDays: number | null },
 ) {
-  const { project, artifact } = loadArtifact(ctx, actor, projectSlug, slug, "editor");
-  if (artifact.deleted_at) throw badRequest("Restore this artifact before sharing it");
+  const { project, document } = loadDocument(ctx, actor, projectSlug, slug, "editor");
+  if (document.deleted_at) throw badRequest("Restore this document before sharing it");
   if (opts.version !== null) {
-    const exists = one(ctx.db, "SELECT 1 FROM artifact_versions WHERE artifact_id = ? AND version = ?", artifact.id, opts.version);
+    const exists = one(ctx.db, "SELECT 1 FROM document_versions WHERE document_id = ? AND version = ?", document.id, opts.version);
     if (!exists) throw notFound(`Version ${opts.version}`);
   }
   const row: ShareRow = {
     id: newId(),
-    artifact_id: artifact.id,
+    document_id: document.id,
     token: randomBytes(24).toString("base64url"),
     version: opts.version,
     created_by: actor.user.id,
@@ -72,43 +72,43 @@ export function createShare(
   };
   run(
     ctx.db,
-    `INSERT INTO share_links (id, artifact_id, token, version, created_by, created_at, expires_at)
+    `INSERT INTO share_links (id, document_id, token, version, created_by, created_at, expires_at)
      VALUES (?, ?, ?, ?, ?, ?, ?)`,
     row.id,
-    row.artifact_id,
+    row.document_id,
     row.token,
     row.version,
     row.created_by,
     row.created_at,
     row.expires_at,
   );
-  audit(ctx, actor, "share.create", "artifact", artifact.id, {
-    ref: formatRef(project.slug, artifact.slug, opts.version ?? undefined),
+  audit(ctx, actor, "share.create", "document", document.id, {
+    ref: formatRef(project.slug, document.slug, opts.version ?? undefined),
     expiresAt: row.expires_at,
   });
   return publicShare(ctx, row);
 }
 
 export function listShares(ctx: Ctx, actor: Actor, projectSlug: string, slug: string) {
-  const { artifact } = loadArtifact(ctx, actor, projectSlug, slug, "editor");
+  const { document } = loadDocument(ctx, actor, projectSlug, slug, "editor");
   return all<ShareRow>(
     ctx.db,
-    "SELECT * FROM share_links WHERE artifact_id = ? AND revoked_at IS NULL ORDER BY created_at DESC",
-    artifact.id,
+    "SELECT * FROM share_links WHERE document_id = ? AND revoked_at IS NULL ORDER BY created_at DESC",
+    document.id,
   ).map((s) => publicShare(ctx, s));
 }
 
 export function revokeShare(ctx: Ctx, actor: Actor, projectSlug: string, slug: string, shareId: string): void {
-  const { artifact } = loadArtifact(ctx, actor, projectSlug, slug, "editor");
+  const { document } = loadDocument(ctx, actor, projectSlug, slug, "editor");
   const { changes } = run(
     ctx.db,
-    "UPDATE share_links SET revoked_at = ? WHERE id = ? AND artifact_id = ? AND revoked_at IS NULL",
+    "UPDATE share_links SET revoked_at = ? WHERE id = ? AND document_id = ? AND revoked_at IS NULL",
     now(),
     shareId,
-    artifact.id,
+    document.id,
   );
   if (!changes) throw notFound("Share link");
-  audit(ctx, actor, "share.revoke", "artifact", artifact.id, { share: shareId });
+  audit(ctx, actor, "share.revoke", "document", document.id, { share: shareId });
 }
 
 /**
@@ -117,18 +117,18 @@ export function revokeShare(ctx: Ctx, actor: Actor, projectSlug: string, slug: s
  */
 export function resolveShare(ctx: Ctx, token: string, opts: { countView: boolean }) {
   if (!/^[A-Za-z0-9_-]{32}$/.test(token)) return null;
-  const share = one<ShareRow & { type: ArtifactType; title: string; description: string; latest_version: number; deleted_at: string | null }>(
+  const share = one<ShareRow & { type: DocumentType; title: string; description: string; latest_version: number; deleted_at: string | null }>(
     ctx.db,
     `SELECT s.*, a.type, a.title, a.description, a.latest_version, a.deleted_at
-     FROM share_links s JOIN artifacts a ON a.id = s.artifact_id WHERE s.token = ?`,
+     FROM share_links s JOIN documents a ON a.id = s.document_id WHERE s.token = ?`,
     token,
   );
   if (!share || share.revoked_at || share.deleted_at) return null;
   if (share.expires_at && Date.parse(share.expires_at) < Date.now()) return null;
   const version = one<VersionRow>(
     ctx.db,
-    "SELECT * FROM artifact_versions WHERE artifact_id = ? AND version = ?",
-    share.artifact_id,
+    "SELECT * FROM document_versions WHERE document_id = ? AND version = ?",
+    share.document_id,
     share.version ?? share.latest_version,
   );
   if (!version) return null;

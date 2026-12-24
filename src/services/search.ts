@@ -1,30 +1,37 @@
-import { all, run, type Param } from "../db/query.js";
-import { isTextual, type ArtifactType } from "../lib/artifact-types.js";
+import { all, one, run, type Param } from "../db/query.js";
+import type { DocumentType } from "../lib/document-types.js";
 import { badRequest } from "../lib/errors.js";
 import { formatRef, normalizeTags } from "../lib/names.js";
-import type { ArtifactRow } from "./artifacts.js";
+import type { DocumentRow } from "./documents.js";
 import type { Actor, Ctx } from "./context.js";
 import { loadProject, VISIBLE_SQL, visibleParams } from "./projects.js";
 import { tagsOf } from "./tags.js";
 import { embed, embeddingsEnabled, minSimilarity, vectorSearch } from "./embeddings.js";
+import { documentText } from "./text.js";
 import { userSummary } from "./users.js";
 
 /**
- * Full-text search over artifacts. This module owns the artifacts_fts index: artifacts.ts
- * calls indexArtifact/removeFromIndex on every change, and searchArtifacts reads it.
+ * Full-text search over documents. This module owns the documents_fts index: documents.ts
+ * calls indexDocument/removeFromIndex on every change, and searchDocuments reads it.
  */
 
-/** Most text indexed per artifact. */
-const FTS_MAX_CHARS = 512 * 1024;
-
-/** (Re)indexes an artifact's title, description and latest content. Deleted artifacts are dropped. */
-export function indexArtifact(ctx: Ctx, a: ArtifactRow, data: Buffer | null, mimeType: string): void {
+/**
+ * (Re)indexes a document's title, description and latest content. Deleted documents are
+ * dropped. Extraction calls this again once a file's text has been read.
+ */
+export function indexDocument(ctx: Ctx, a: DocumentRow): void {
   removeFromIndex(ctx, a.id);
   if (a.deleted_at) return;
-  const text = data && isTextual(mimeType) ? data.toString("utf8").slice(0, FTS_MAX_CHARS) : "";
+  const v = one<{ mime_type: string; blob_hash: string }>(
+    ctx.db,
+    "SELECT mime_type, blob_hash FROM document_versions WHERE document_id = ? AND version = ?",
+    a.id,
+    a.latest_version,
+  );
+  const text = v ? documentText(ctx, a.type, v.mime_type, v.blob_hash) : "";
   run(
     ctx.db,
-    "INSERT INTO artifacts_fts (artifact_id, title, description, content) VALUES (?, ?, ?, ?)",
+    "INSERT INTO documents_fts (document_id, title, description, content) VALUES (?, ?, ?, ?)",
     a.id,
     a.title,
     a.description,
@@ -32,19 +39,19 @@ export function indexArtifact(ctx: Ctx, a: ArtifactRow, data: Buffer | null, mim
   );
 }
 
-export function removeFromIndex(ctx: Ctx, artifactId: string): void {
-  run(ctx.db, "DELETE FROM artifacts_fts WHERE artifact_id = ?", artifactId);
+export function removeFromIndex(ctx: Ctx, documentId: string): void {
+  run(ctx.db, "DELETE FROM documents_fts WHERE document_id = ?", documentId);
 }
 
 export interface SearchFilters {
   q?: string | undefined;
   project?: string | undefined;
   tags?: string[] | undefined;
-  type?: ArtifactType | undefined;
+  type?: DocumentType | undefined;
   author?: string | undefined;
   updatedSince?: string | undefined;
   updatedBefore?: string | undefined;
-  /** Only soft-deleted artifacts; needs `project` and editor access to it. */
+  /** Only soft-deleted documents; needs `project` and editor access to it. */
   deleted?: boolean | undefined;
   limit?: number | undefined;
   offset?: number | undefined;
@@ -79,7 +86,7 @@ export function toFtsQuery(q: string): string | null {
 }
 
 /**
- * Visibility and filter conditions over `a` (artifacts) and `p` (projects). Keyword and
+ * Visibility and filter conditions over `a` (documents) and `p` (projects). Keyword and
  * semantic search both use exactly these, so neither can surface what the other hides.
  */
 function filterConditions(ctx: Ctx, actor: Actor, f: SearchFilters): { where: string[]; params: Param[] } {
@@ -87,7 +94,7 @@ function filterConditions(ctx: Ctx, actor: Actor, f: SearchFilters): { where: st
   const params: Param[] = [...visibleParams(actor)];
 
   if (f.deleted) {
-    if (!f.project) throw badRequest("Listing deleted artifacts needs a project");
+    if (!f.project) throw badRequest("Listing deleted documents needs a project");
     loadProject(ctx, actor, f.project, "editor");
     where.push("a.deleted_at IS NOT NULL");
   } else {
@@ -101,8 +108,8 @@ function filterConditions(ctx: Ctx, actor: Actor, f: SearchFilters): { where: st
     where.push("p.archived_at IS NULL");
   }
   for (const tag of f.tags ? normalizeTags(f.tags) : []) {
-    where.push(`EXISTS (SELECT 1 FROM artifact_tags at JOIN tags t ON t.id = at.tag_id
-                        WHERE at.artifact_id = a.id AND t.name = ?)`);
+    where.push(`EXISTS (SELECT 1 FROM document_tags at JOIN tags t ON t.id = at.tag_id
+                        WHERE at.document_id = a.id AND t.name = ?)`);
     params.push(tag);
   }
   if (f.type) {
@@ -124,7 +131,7 @@ function filterConditions(ctx: Ctx, actor: Actor, f: SearchFilters): { where: st
   return { where, params };
 }
 
-type ResultRow = ArtifactRow & { project_slug: string };
+type ResultRow = DocumentRow & { project_slug: string };
 type MatchKind = "keyword" | "meaning" | "both";
 
 function toItem(ctx: Ctx, r: ResultRow, snippet: SnippetSegment[] | null, match?: MatchKind) {
@@ -156,10 +163,10 @@ async function hybridSearch(ctx: Ctx, q: string, fts: string, where: string[], p
   }
   const keyword = all<{ id: string; snippet: string }>(
     ctx.db,
-    `SELECT a.id, snippet(artifacts_fts, -1, char(57344), char(57345), '…', 16) AS snippet
-     FROM artifacts a JOIN projects p ON p.id = a.project_id JOIN artifacts_fts f ON f.artifact_id = a.id
-     WHERE ${[...where, "artifacts_fts MATCH ?"].join(" AND ")}
-     ORDER BY bm25(artifacts_fts, 10.0, 4.0, 1.0), a.updated_at DESC LIMIT ?`,
+    `SELECT a.id, snippet(documents_fts, -1, char(57344), char(57345), '…', 16) AS snippet
+     FROM documents a JOIN projects p ON p.id = a.project_id JOIN documents_fts f ON f.document_id = a.id
+     WHERE ${[...where, "documents_fts MATCH ?"].join(" AND ")}
+     ORDER BY bm25(documents_fts, 10.0, 4.0, 1.0), a.updated_at DESC LIMIT ?`,
     ...params,
     fts,
     FUSION_DEPTH,
@@ -170,11 +177,11 @@ async function hybridSearch(ctx: Ctx, q: string, fts: string, where: string[], p
   const fused = new Map<string, { score: number; snippet?: string; chunk?: string; keyword: boolean; meaning: boolean }>();
   keyword.forEach((k, rank) => fused.set(k.id, { score: 1 / (RRF_K + rank + 1), snippet: k.snippet, keyword: true, meaning: false }));
   semantic.forEach((s, rank) => {
-    const hit = fused.get(s.artifactId) ?? { score: 0, keyword: false, meaning: false };
+    const hit = fused.get(s.documentId) ?? { score: 0, keyword: false, meaning: false };
     hit.score += 1 / (RRF_K + rank + 1);
     hit.meaning = true;
     hit.chunk ??= s.text;
-    fused.set(s.artifactId, hit);
+    fused.set(s.documentId, hit);
   });
   const ranked = [...fused.entries()].sort((a, b) => b[1].score - a[1].score);
   const page = ranked.slice(offset, offset + limit);
@@ -182,7 +189,7 @@ async function hybridSearch(ctx: Ctx, q: string, fts: string, where: string[], p
   const rows = new Map(
     all<ResultRow>(
       ctx.db,
-      `SELECT a.*, p.slug AS project_slug FROM artifacts a JOIN projects p ON p.id = a.project_id WHERE a.id IN (${page.map(() => "?").join(", ")})`,
+      `SELECT a.*, p.slug AS project_slug FROM documents a JOIN projects p ON p.id = a.project_id WHERE a.id IN (${page.map(() => "?").join(", ")})`,
       ...page.map(([id]) => id),
     ).map((r) => [r.id, r]),
   );
@@ -207,7 +214,7 @@ function excerpt(chunk: string): string {
   return body.length > 220 ? `${body.slice(0, 220)}…` : body;
 }
 
-export async function searchArtifacts(ctx: Ctx, actor: Actor, f: SearchFilters) {
+export async function searchDocuments(ctx: Ctx, actor: Actor, f: SearchFilters) {
   const limit = Math.min(Math.max(f.limit ?? 50, 1), 200);
   const offset = Math.max(f.offset ?? 0, 0);
   const { where, params } = filterConditions(ctx, actor, f);
@@ -219,15 +226,15 @@ export async function searchArtifacts(ctx: Ctx, actor: Actor, f: SearchFilters) 
     if (hybrid) return hybrid;
   }
 
-  let from = "artifacts a JOIN projects p ON p.id = a.project_id";
+  let from = "documents a JOIN projects p ON p.id = a.project_id";
   let select = "a.*, p.slug AS project_slug, NULL AS snippet";
   let order = "a.updated_at DESC, a.id";
   if (fts) {
-    from += " JOIN artifacts_fts f ON f.artifact_id = a.id";
-    select = "a.*, p.slug AS project_slug, snippet(artifacts_fts, -1, char(57344), char(57345), '…', 16) AS snippet";
-    where.push("artifacts_fts MATCH ?");
+    from += " JOIN documents_fts f ON f.document_id = a.id";
+    select = "a.*, p.slug AS project_slug, snippet(documents_fts, -1, char(57344), char(57345), '…', 16) AS snippet";
+    where.push("documents_fts MATCH ?");
     params.push(fts);
-    order = "bm25(artifacts_fts, 10.0, 4.0, 1.0), a.updated_at DESC";
+    order = "bm25(documents_fts, 10.0, 4.0, 1.0), a.updated_at DESC";
   }
 
   const rows = all<ResultRow & { snippet: string | null }>(

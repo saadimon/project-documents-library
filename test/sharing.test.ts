@@ -9,11 +9,11 @@ beforeEach(async () => {
   env = makeApp({ previewUrl: PREVIEW });
   admin = (await setupAdmin(env.app)).client;
   await admin.post("/api/projects", { name: "Site" });
-  await admin.put("/api/projects/site/artifacts/page", { title: 'Launch <script>alert(1)</script>', type: "html", content: "<h1>v1</h1>" });
+  await admin.put("/api/projects/site/documents/page", { title: 'Launch <script>alert(1)</script>', type: "html", content: "<h1>v1</h1>" });
 });
 
 const page = (url: string) => env.preview.request(url);
-const A = "/api/projects/site/artifacts/page";
+const A = "/api/projects/site/documents/page";
 
 describe("share links", () => {
   it("need editor access, follow or pin versions, and stop working when revoked, expired or deleted", async () => {
@@ -35,7 +35,7 @@ describe("share links", () => {
     expect(outer.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(outer.headers.get("cache-control")).toBe("no-store");
     expect(outer.headers.get("x-robots-tag")).toContain("noindex");
-    // The artifact itself renders sandboxed, framed only by its share page.
+    // The document itself renders sandboxed, framed only by its share page.
     const inner = await page(`${latest.url}/view`);
     expect(inner.headers.get("content-security-policy")).toMatch(/^sandbox allow-scripts.*frame-ancestors 'self'$/);
     expect(await inner.text()).toBe("<h1>v1</h1>");
@@ -88,7 +88,7 @@ describe("comments", () => {
 
     // Private projects stay invisible: an outsider's comment request is a 404, not a 403.
     await admin.post("/api/projects", { name: "Secret" });
-    await admin.put("/api/projects/secret/artifacts/x", { content: "x", type: "text" });
-    expect((await other.post("/api/projects/secret/artifacts/x/comments", { body: "hi" })).status).toBe(404);
+    await admin.put("/api/projects/secret/documents/x", { content: "x", type: "text" });
+    expect((await other.post("/api/projects/secret/documents/x/comments", { body: "hi" })).status).toBe(404);
   });
 });

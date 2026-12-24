@@ -1,7 +1,7 @@
 {
-  "name": "claude-artifact-compiler",
+  "name": "project-documents-library",
   "version": "0.1.0",
-  "description": "Self-hosted library for Claude artifacts, organized by project and tag",
+  "description": "Self-hosted document library, organized by project and tag",
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "tsc && vite build --config web/vite.config.ts",
@@ -41,6 +41,6 @@
     "node": ">=24"
   },
   "bin": {
-    "cac": "dist/cli.js"
+    "pdl": "dist/cli.js"
   }
 }

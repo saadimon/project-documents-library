@@ -5,7 +5,7 @@ import { api } from "./api";
 import { Button, Spinner } from "./components/ui";
 import { useAuthStatus, useMe } from "./queries";
 import { AdminPage } from "./pages/Admin";
-import { ArtifactPage } from "./pages/Artifact";
+import { DocumentPage } from "./pages/Document";
 import { LoginPage, RegisterPage, SetupPage } from "./pages/Auth";
 import { HomePage } from "./pages/Home";
 import { ProjectPage } from "./pages/Project";
@@ -44,7 +44,7 @@ function HeaderSearch() {
   };
   return (
     <form className="header-search" role="search" onSubmit={submit}>
-      <input className="input" type="search" placeholder="Search artifacts" aria-label="Search artifacts" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input className="input" type="search" placeholder="Search documents" aria-label="Search documents" value={q} onChange={(e) => setQ(e.target.value)} />
     </form>
   );
 }
@@ -69,7 +69,7 @@ function Layout() {
       <header className="topbar">
         <Link to="/" className="brand">
           <span className="brand-mark" aria-hidden />
-          Artifact Compiler
+          Project Documents Library
         </Link>
         <nav className="topnav" aria-label="Main">
           <NavLink to="/" end>
@@ -116,7 +116,7 @@ export function App() {
         <Route element={<Layout />}>
           <Route index element={<HomePage />} />
           <Route path="/p/:project" element={<ProjectPage />} />
-          <Route path="/p/:project/a/:artifact" element={<ArtifactPage />} />
+          <Route path="/p/:project/d/:document" element={<DocumentPage />} />
           <Route path="/search" element={<SearchPage />} />
           <Route path="/tags" element={<TagsPage />} />
           <Route path="/settings" element={<SettingsPage />} />

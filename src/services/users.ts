@@ -31,7 +31,7 @@ export function requireWritable(actor: Actor): void {
   if (actor.readOnly) throw forbidden("This API token is read-only");
 }
 
-/** The id and display name shown as an artifact's or version's author. */
+/** The id and display name shown as a document's or version's author. */
 export function userSummary(ctx: Ctx, id: string): { id: string; name: string } {
   const u = one<{ name: string }>(ctx.db, "SELECT name FROM users WHERE id = ?", id);
   return { id, name: u?.name ?? "Unknown user" };
@@ -237,7 +237,7 @@ export function createToken(ctx: Ctx, actor: Actor, name: string, readOnly: bool
   requireWritable(actor);
   // A token can never grant more than the token that created it.
   if (actor.via !== "session") throw forbidden("Only a signed-in session can create API tokens");
-  const value = newSecret("cac");
+  const value = newSecret("pdl");
   const row: TokenRow = {
     id: newId(),
     user_id: actor.user.id,

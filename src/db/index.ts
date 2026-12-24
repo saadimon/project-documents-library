@@ -5,9 +5,21 @@ import { migrations } from "./schema.js";
 
 export type Db = DatabaseSync;
 
+export const DB_FILE = "library.db";
+/** The file's name before the app was renamed; data dirs and backups from then still hold it. */
+const OLD_DB_FILE = "compiler.db";
+
 export function openDb(dataDir: string): Db {
   fs.mkdirSync(dataDir, { recursive: true });
-  const db = new DatabaseSync(path.join(dataDir, "compiler.db"));
+  const file = path.join(dataDir, DB_FILE);
+  const old = path.join(dataDir, OLD_DB_FILE);
+  if (!fs.existsSync(file) && fs.existsSync(old)) {
+    // The WAL holds committed pages not yet in the main file, so it moves with it.
+    for (const suffix of ["-wal", "-shm", ""]) {
+      if (fs.existsSync(old + suffix)) fs.renameSync(old + suffix, file + suffix);
+    }
+  }
+  const db = new DatabaseSync(file);
   db.exec("PRAGMA journal_mode = WAL");
   db.exec("PRAGMA foreign_keys = ON");
   db.exec("PRAGMA busy_timeout = 5000");

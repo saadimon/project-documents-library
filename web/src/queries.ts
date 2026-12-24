@@ -6,9 +6,9 @@ import {
   paths,
   qs,
   type ApiToken,
-  type ArtifactComment,
-  type ArtifactDetail,
-  type ArtifactType,
+  type DocumentComment,
+  type DocumentDetail,
+  type DocumentType,
   type AuditEntry,
   type AuthStatus,
   type Connection,
@@ -20,6 +20,7 @@ import {
   type ShareLink,
   type SystemReport,
   type TagCount,
+  type TextState,
   type User,
   type Version,
 } from "./api";
@@ -76,17 +77,17 @@ export function useDirectory() {
   });
 }
 
-export function useArtifact(project: string, slug: string) {
+export function useDocument(project: string, slug: string) {
   return useQuery({
-    queryKey: ["artifact", project, slug],
-    queryFn: async () => (await api.get<{ artifact: ArtifactDetail }>(paths.artifact(project, slug))).artifact,
+    queryKey: ["document", project, slug],
+    queryFn: async () => (await api.get<{ document: DocumentDetail }>(paths.document(project, slug))).document,
   });
 }
 
 export function useVersions(project: string, slug: string) {
   return useQuery({
     queryKey: ["versions", project, slug],
-    queryFn: async () => (await api.get<{ versions: Version[] }>(`${paths.artifact(project, slug)}/versions`)).versions,
+    queryFn: async () => (await api.get<{ versions: Version[] }>(`${paths.document(project, slug)}/versions`)).versions,
   });
 }
 
@@ -100,12 +101,22 @@ export function useContent(project: string, slug: string, version: number | unde
   });
 }
 
+/** Text read from a binary version. Polls while extraction is still running. */
+export function useDocumentText(project: string, slug: string, version: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ["text", project, slug, version],
+    queryFn: () => api.get<TextState>(`${paths.document(project, slug)}/text?v=${version}`),
+    enabled,
+    refetchInterval: (q) => (q.state.data?.state === "pending" ? 4000 : false),
+  });
+}
+
 export function usePreviewLink(project: string, slug: string, version: number | undefined, enabled: boolean) {
   return useQuery({
     queryKey: ["preview", project, slug, version],
     queryFn: () =>
       api.get<{ url: string; version: number; expiresAt: string }>(
-        `${paths.artifact(project, slug)}/preview${qs({ v: version })}`,
+        `${paths.document(project, slug)}/preview${qs({ v: version })}`,
       ),
     enabled: enabled && version !== undefined,
     // Links last an hour; refresh well before that.
@@ -117,12 +128,12 @@ export interface SearchFilters {
   q?: string;
   project?: string;
   tags?: string[];
-  type?: ArtifactType | "";
+  type?: DocumentType | "";
   deleted?: boolean;
   limit?: number;
 }
 
-export function useArtifactSearch(f: SearchFilters, enabled = true) {
+export function useDocumentSearch(f: SearchFilters, enabled = true) {
   const params = {
     q: f.q?.trim(),
     project: f.project,
@@ -182,14 +193,14 @@ export function useAudit() {
 export function useComments(project: string, slug: string) {
   return useQuery({
     queryKey: ["comments", project, slug],
-    queryFn: async () => (await api.get<{ comments: ArtifactComment[] }>(`${paths.artifact(project, slug)}/comments`)).comments,
+    queryFn: async () => (await api.get<{ comments: DocumentComment[] }>(`${paths.document(project, slug)}/comments`)).comments,
   });
 }
 
 export function useShares(project: string, slug: string, enabled: boolean) {
   return useQuery({
     queryKey: ["shares", project, slug],
-    queryFn: async () => (await api.get<{ shares: ShareLink[] }>(`${paths.artifact(project, slug)}/shares`)).shares,
+    queryFn: async () => (await api.get<{ shares: ShareLink[] }>(`${paths.document(project, slug)}/shares`)).shares,
     enabled,
   });
 }
@@ -205,9 +216,9 @@ export function useSystem() {
   return useQuery({ queryKey: ["system"], queryFn: () => api.get<SystemReport>("/admin/system") });
 }
 
-/** After any change to artifacts, refetch everything that lists or counts them. */
-export function invalidateArtifacts(qc: QueryClient) {
-  for (const key of ["artifact", "versions", "search", "projects", "project", "tags"]) {
+/** After any change to documents, refetch everything that lists or counts them. */
+export function invalidateDocuments(qc: QueryClient) {
+  for (const key of ["document", "versions", "search", "projects", "project", "tags"]) {
     void qc.invalidateQueries({ queryKey: [key] });
   }
 }

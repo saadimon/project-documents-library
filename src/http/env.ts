@@ -18,4 +18,4 @@ export function actorOf(c: C): Actor {
   return actor;
 }
 
-export const SESSION_COOKIE = "cac_session";
+export const SESSION_COOKIE = "pdl_session";

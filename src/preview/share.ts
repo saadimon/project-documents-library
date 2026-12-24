@@ -1,14 +1,21 @@
 import { Hono } from "hono";
-import { isTextual } from "../lib/artifact-types.js";
+import { isTextual } from "../lib/document-types.js";
 import type { Ctx } from "../services/context.js";
-import { PREVIEWABLE_TYPES } from "../services/artifacts.js";
 import { resolveShare } from "../services/shares.js";
-import { escapeHtml, renderPreview } from "./render.js";
+import { escapeHtml, rawHeaders } from "./page.js";
+import { fileResponse } from "../lib/file-response.js";
+import { canRender, renderPreview } from "./render.js";
 
 /** Text shown inline on a shared page; longer files are offered as a download. */
 const MAX_INLINE_TEXT = 2 * 1024 * 1024;
 
 const TYPE_NAMES: Record<string, string> = {
+  pdf: "PDF",
+  word: "Word",
+  spreadsheet: "Spreadsheet",
+  presentation: "Slides",
+  audio: "Audio",
+  video: "Video",
   html: "HTML",
   react: "React",
   markdown: "Markdown",
@@ -24,7 +31,7 @@ const TYPE_NAMES: Record<string, string> = {
 
 /**
  * Public share pages, on the preview origin. Anyone with the link may view, so:
- * no cookies exist here, the outer page runs no scripts, the artifact renders in a
+ * no cookies exist here, the outer page runs no scripts, the document renders in a
  * sandboxed frame from the same origin, and nothing is cached or indexed, so a
  * revoked link stops working on the next load.
  */
@@ -52,7 +59,7 @@ export function shareRoutes(ctx: Ctx, common: Record<string, string>) {
     if (!share) return gone();
     const { version } = share;
     let main: string;
-    if (PREVIEWABLE_TYPES.has(share.type)) {
+    if (canRender(share.type, version.mime_type)) {
       main = `<iframe src="/s/${token}/view" title="${escapeHtml(share.title)}" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads"></iframe>`;
     } else if (isTextual(version.mime_type) && version.size <= MAX_INLINE_TEXT) {
       const text = ctx.blobs.get(version.blob_hash).toString("utf8");
@@ -67,7 +74,7 @@ export function shareRoutes(ctx: Ctx, common: Record<string, string>) {
 </header>
 ${share.description ? `<p class="description">${escapeHtml(share.description)}</p>` : ""}
 ${main}
-<footer>Shared from Artifact Compiler</footer>`;
+<footer>Shared from Project Documents Library</footer>`;
     return new Response(page(share.title, body), {
       headers: headers({ "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": WRAPPER_CSP }),
     });
@@ -76,7 +83,11 @@ ${main}
   app.get("/s/:token/view", (c) => {
     const share = resolveShare(ctx, c.req.param("token"), { countView: false });
     if (!share) return gone();
-    const rendered = renderPreview(share.type, share.version.mime_type, ctx.blobs.get(share.version.blob_hash), share.title);
+    const rendered = renderPreview(
+      { type: share.type, mimeType: share.version.mime_type, title: share.title },
+      () => ctx.blobs.get(share.version.blob_hash),
+      `${ctx.config.previewUrl}/s/${c.req.param("token")}/raw`,
+    );
     if (!rendered) return gone();
     return new Response(rendered.html, {
       // Framed only by its own share page; the CSP sandbox keeps it in an opaque origin.
@@ -90,14 +101,15 @@ ${main}
     const v = share.version;
     const filename = v.filename ?? share.title;
     const ascii = filename.replace(/[^\x20-\x7e]|["\\]/g, "_");
-    return new Response(new Uint8Array(ctx.blobs.get(v.blob_hash)), {
-      headers: headers({
-        "Content-Type": v.mime_type,
-        // Always a download: never let shared content execute on this origin.
+    return fileResponse(
+      ctx.blobs.pathFor(v.blob_hash),
+      c.req.header("range"),
+      headers({
+        ...rawHeaders(v.mime_type),
+        // A download when opened: never let shared content execute on this origin.
         "Content-Disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
-        "Content-Security-Policy": "sandbox; default-src 'none'",
       }),
-    });
+    );
   });
 
   return app;

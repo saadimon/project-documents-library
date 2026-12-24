@@ -12,7 +12,7 @@ import { tools, type Tool } from "./tools.js";
  * message (or a batch, for older clients) and gets a JSON response. There are no
  * sessions or server-initiated streams, so GET returns 405 as the spec allows.
  *
- * Auth is a personal API token (Authorization: Bearer cac_...). Tools call the same
+ * Auth is a personal API token (Authorization: Bearer pdl_...). Tools call the same
  * services as the REST API, which enforce project access and read-only tokens.
  */
 
@@ -20,11 +20,11 @@ export const LATEST_PROTOCOL_VERSION = "2025-11-25";
 const SUPPORTED_VERSIONS = [LATEST_PROTOCOL_VERSION, "2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BATCH = 20;
 
-const INSTRUCTIONS = `This server is a team library of Claude artifacts (HTML pages, React components, Markdown, diagrams, code), organized by project.
-- Every artifact has a reference "project/slug"; "project/slug@v3" pins a version.
-- Save finished artifacts with save_artifact. Saving again with the same project and slug records a new version, so reuse the slug when you revise something.
+const INSTRUCTIONS = `This server is a team library of documents (PDFs, Office files, images, recordings, web pages, Markdown, diagrams, code), organized by project.
+- Every document has a reference "project/slug"; "project/slug@v3" pins a version.
+- Save finished documents with save_document. Saving again with the same project and slug records a new version, so reuse the slug when you revise something.
 - Call list_projects first to pick the project; call list_tags to reuse existing tags (e.g. "status:draft", "client:acme") instead of inventing near-duplicates.
-- Use search_artifacts to find earlier work and get_artifact to read it before revising. get_artifact includes people's comments: address them when you revise, and reply with comment_on_artifact.`;
+- Use search_documents to find earlier work and get_document to read it before revising. get_document includes people's comments: address them when you revise, and reply with comment_on_document.`;
 
 type Id = string | number;
 interface Request {
@@ -103,7 +103,7 @@ async function handle(ctx: Ctx, actor: Actor, msg: Request) {
       return rpcResult(msg.id, {
         protocolVersion,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "claude-artifact-compiler", title: "Artifact Compiler", version: "0.1.0" },
+        serverInfo: { name: "project-documents-library", title: "Project Documents Library", version: "0.1.0" },
         instructions: INSTRUCTIONS,
       });
     }
@@ -131,7 +131,7 @@ export function mcpRoutes(ctx: Ctx) {
 
   app.use(
     bodyLimit({
-      maxSize: Math.ceil(ctx.config.maxArtifactBytes * 1.4) + 64 * 1024,
+      maxSize: Math.ceil(ctx.config.maxDocumentBytes * 1.4) + 64 * 1024,
       onError: () => httpError(413, "Request body is too large"),
     }),
   );
@@ -142,10 +142,10 @@ export function mcpRoutes(ctx: Ctx) {
     if (origin && origin !== appOrigin) return httpError(403, "Origin not allowed");
 
     const auth = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "");
-    // API tokens (cac_) for scripts and Claude Code; OAuth access tokens (cao_) for connectors.
+    // API tokens (pdl_) for scripts and Claude Code; OAuth access tokens (cao_) for connectors.
     const actor = auth ? (authenticateToken(ctx, auth[1]!) ?? authenticateAccessToken(ctx, auth[1]!)) : null;
     if (!actor) {
-      return httpError(401, "Sign in with OAuth, or send an API token (Authorization: Bearer cac_...)", challenge(Boolean(auth)));
+      return httpError(401, "Sign in with OAuth, or send an API token (Authorization: Bearer pdl_...)", challenge(Boolean(auth)));
     }
 
     const accept = c.req.header("accept") ?? "";

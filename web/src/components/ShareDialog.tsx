@@ -12,7 +12,7 @@ const EXPIRY_OPTIONS = [
   { days: 30, label: "Expires in 30 days" },
 ] as const;
 
-/** Create, copy and turn off public links to one artifact. Editors only. */
+/** Create, copy and turn off public links to one document. Editors only. */
 export function ShareDialog({
   open,
   onClose,
@@ -37,14 +37,14 @@ export function ShareDialog({
 
   const create = useMutation({
     mutationFn: () =>
-      api.post<{ share: ShareLink }>(`${paths.artifact(project, slug)}/shares`, { version: pin ? selected : null, expiresInDays: expiry }),
+      api.post<{ share: ShareLink }>(`${paths.document(project, slug)}/shares`, { version: pin ? selected : null, expiresInDays: expiry }),
     onSuccess: ({ share }) => {
       setFresh(share.id);
       refresh();
     },
   });
   const revoke = useMutation({
-    mutationFn: (id: string) => api.delete(`${paths.artifact(project, slug)}/shares/${id}`),
+    mutationFn: (id: string) => api.delete(`${paths.document(project, slug)}/shares/${id}`),
     onSuccess: refresh,
   });
 
@@ -52,8 +52,8 @@ export function ShareDialog({
     <Dialog open={open} onClose={onClose} title="Share" wide>
       <div className="stack">
         <p className="muted">
-          Anyone with a link can view this artifact without signing in, but can't see anything else in the workspace. Links open on the preview site, where
-          the artifact runs isolated.
+          Anyone with a link can view this document without signing in, but can't see anything else in the workspace. Links open on the preview site, where
+          the document runs isolated.
         </p>
         <div className="inline-form">
           <select className="input" aria-label="Version the link shows" value={pin ? "pin" : "latest"} onChange={(e) => setPin(e.target.value === "pin")}>

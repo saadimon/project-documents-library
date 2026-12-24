@@ -1,12 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { api, paths, type ArtifactComment } from "../api";
+import { api, paths, type DocumentComment } from "../api";
 import { useComments } from "../queries";
 import { Button, ConfirmDialog, Empty, ErrorBox, Spinner, Time } from "./ui";
 
 const MAX = 5000;
 
-/** An artifact's discussion. New comments attach to the version on screen. */
+/** A document's discussion. New comments attach to the version on screen. */
 export function Comments({
   project,
   slug,
@@ -24,8 +24,8 @@ export function Comments({
   const comments = useComments(project, slug);
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
-  const [deleting, setDeleting] = useState<ArtifactComment | null>(null);
-  const base = `${paths.artifact(project, slug)}/comments`;
+  const [deleting, setDeleting] = useState<DocumentComment | null>(null);
+  const base = `${paths.document(project, slug)}/comments`;
   const refresh = () => void qc.invalidateQueries({ queryKey: ["comments", project, slug] });
 
   const post = useMutation({
@@ -62,7 +62,7 @@ export function Comments({
     <div className="comments">
       {comments.data.length === 0 ? (
         <Empty title="No comments yet">
-          <p>Notes here are visible to everyone who can see this artifact, and to Claude when it reads the artifact through MCP.</p>
+          <p>Notes here are visible to everyone who can see this document, and to AI assistants that read it through MCP.</p>
         </Empty>
       ) : (
         <ol className="comment-list">

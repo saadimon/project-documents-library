@@ -170,7 +170,7 @@ function Tokens() {
     <section className="card card-pad">
       <h2>API tokens</h2>
       <p className="muted">
-        Tokens let scripts, the CLI and Claude (through the MCP server) act as you. Send them as <code>Authorization: Bearer …</code>. A read-only token can
+        Tokens let scripts, the CLI and AI assistants (through the MCP server) act as you. Send them as <code>Authorization: Bearer …</code>. A read-only token can
         search and read but never change anything.
       </p>
 
@@ -184,9 +184,9 @@ function Tokens() {
             <CopyButton text={created.token} />
           </div>
           <p className="muted small">Connect Claude Code through MCP:</p>
-          <pre className="code-view code-snippet">{`claude mcp add --transport http artifacts ${location.origin}/mcp --header "Authorization: Bearer ${created.token}"`}</pre>
+          <pre className="code-view code-snippet">{`claude mcp add --transport http documents ${location.origin}/mcp --header "Authorization: Bearer ${created.token}"`}</pre>
           <p className="muted small">Or use the CLI or the API:</p>
-          <pre className="code-view code-snippet">{`echo ${created.token} | cac login --url ${location.origin}\ncurl -H "Authorization: Bearer ${created.token}" ${location.origin}/api/projects`}</pre>
+          <pre className="code-view code-snippet">{`echo ${created.token} | pdl login --url ${location.origin}\ncurl -H "Authorization: Bearer ${created.token}" ${location.origin}/api/projects`}</pre>
           <Button size="sm" variant="ghost" onClick={() => setCreated(null)}>
             Done
           </Button>
@@ -280,7 +280,7 @@ function ConnectedApps() {
     <section className="card card-pad">
       <h2>Connected apps</h2>
       <p className="muted">
-        Apps you signed in to through OAuth, such as the Claude connector. They reach your artifacts only through the MCP server at{" "}
+        Apps you signed in to through OAuth, such as the Claude connector. They reach your documents only through the MCP server at{" "}
         <code>{location.origin}/mcp</code>.
       </p>
       {connections.isPending ? (

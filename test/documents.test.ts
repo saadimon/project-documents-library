@@ -4,7 +4,7 @@ import { addUser, Client, makeApp, setupAdmin } from "./helpers.js";
 let env: ReturnType<typeof makeApp>;
 let admin: Client;
 beforeEach(async () => {
-  env = makeApp({ maxArtifactBytes: 1024 });
+  env = makeApp({ maxDocumentBytes: 1024 });
   admin = (await setupAdmin(env.app)).client;
 });
 afterEach(() => env.cleanup());
@@ -30,11 +30,11 @@ describe("projects", () => {
     expect((await bob.get("/api/projects")).body.projects.map((p: any) => p.slug)).toEqual(["open"]);
     expect((await bob.get("/api/projects/secret")).status).toBe(404);
     expect((await bob.get("/api/projects/open")).body.project.access).toBe("viewer");
-    expect((await bob.put("/api/projects/open/artifacts/x", { content: "hi" })).status).toBe(403);
+    expect((await bob.put("/api/projects/open/documents/x", { content: "hi" })).status).toBe(403);
 
     await admin.put(`/api/projects/secret/members/${bobUser.id}`, { role: "editor" });
     expect((await bob.get("/api/projects/secret")).body.project.access).toBe("editor");
-    expect((await bob.put("/api/projects/secret/artifacts/x", { content: "hi", title: "X" })).status).toBe(201);
+    expect((await bob.put("/api/projects/secret/documents/x", { content: "hi", title: "X" })).status).toBe(201);
     expect((await bob.patch("/api/projects/secret", { name: "Mine now" })).status).toBe(403);
   });
 
@@ -44,14 +44,14 @@ describe("projects", () => {
     expect((await admin.put(`/api/projects/p/members/${me.id}`, { role: "viewer" })).status).toBe(409);
 
     await admin.patch("/api/projects/p", { archived: true });
-    expect((await admin.put("/api/projects/p/artifacts/a", { content: "x" })).status).toBe(409);
+    expect((await admin.put("/api/projects/p/documents/a", { content: "x" })).status).toBe(409);
     expect((await admin.get("/api/projects")).body.projects).toHaveLength(0);
     expect((await admin.get("/api/projects?archived=true")).body.projects).toHaveLength(1);
   });
 
   it("requires confirmation to delete a project", async () => {
     await admin.post("/api/projects", { name: "P", slug: "p" });
-    await admin.put("/api/projects/p/artifacts/a", { content: "x" });
+    await admin.put("/api/projects/p/documents/a", { content: "x" });
     expect((await admin.delete("/api/projects/p")).status).toBe(400);
     expect((await admin.delete("/api/projects/p?confirm=p")).status).toBe(204);
     expect((await admin.get("/api/projects/p")).status).toBe(404);
@@ -59,13 +59,13 @@ describe("projects", () => {
   });
 });
 
-describe("artifacts and versions", () => {
+describe("documents and versions", () => {
   beforeEach(async () => {
     await admin.post("/api/projects", { name: "Billing", slug: "billing" });
   });
 
   it("creates, versions and deduplicates saves", async () => {
-    const created = await admin.post("/api/projects/billing/artifacts", {
+    const created = await admin.post("/api/projects/billing/documents", {
       title: "Pricing Table",
       content: html,
       filename: "pricing.html",
@@ -73,7 +73,7 @@ describe("artifacts and versions", () => {
       sourceUrl: "https://claude.ai/chat/abc",
     });
     expect(created.status).toBe(201);
-    const a = created.body.artifact;
+    const a = created.body.document;
     expect(a).toMatchObject({
       ref: "billing/pricing-table",
       type: "html",
@@ -83,92 +83,92 @@ describe("artifacts and versions", () => {
     });
     expect(a.latest.mimeType).toBe("text/html");
 
-    const same = await admin.put("/api/projects/billing/artifacts/pricing-table", { content: html });
+    const same = await admin.put("/api/projects/billing/documents/pricing-table", { content: html });
     expect(same.status).toBe(200);
-    expect(same.body.artifact).toMatchObject({ latestVersion: 1, unchanged: true });
+    expect(same.body.document).toMatchObject({ latestVersion: 1, unchanged: true });
 
-    const v2 = await admin.put("/api/projects/billing/artifacts/pricing-table", {
+    const v2 = await admin.put("/api/projects/billing/documents/pricing-table", {
       content: html.replace("Pricing", "Plans"),
       message: "rename heading",
       tags: ["status:final"],
     });
-    expect(v2.body.artifact).toMatchObject({ latestVersion: 2, unchanged: false });
+    expect(v2.body.document).toMatchObject({ latestVersion: 2, unchanged: false });
     // Tags on save are additive.
-    expect(v2.body.artifact.tags).toEqual(["dashboard", "status:draft", "status:final"]);
+    expect(v2.body.document.tags).toEqual(["dashboard", "status:draft", "status:final"]);
 
-    const versions = await admin.get("/api/projects/billing/artifacts/pricing-table/versions");
+    const versions = await admin.get("/api/projects/billing/documents/pricing-table/versions");
     expect(versions.body.versions.map((v: any) => [v.version, v.message])).toEqual([
       [2, "rename heading"],
       [1, ""],
     ]);
 
-    expect((await admin.post("/api/projects/billing/artifacts", { slug: "pricing-table", content: "x" })).status).toBe(409);
-    const auto = await admin.post("/api/projects/billing/artifacts", { title: "Pricing table", content: "x" });
-    expect(auto.body.artifact.slug).toBe("pricing-table-2");
+    expect((await admin.post("/api/projects/billing/documents", { slug: "pricing-table", content: "x" })).status).toBe(409);
+    const auto = await admin.post("/api/projects/billing/documents", { title: "Pricing table", content: "x" });
+    expect(auto.body.document.slug).toBe("pricing-table-2");
   });
 
   it("serves content safely, by version", async () => {
-    await admin.put("/api/projects/billing/artifacts/page", { content: html, type: "html" });
-    await admin.put("/api/projects/billing/artifacts/page", { content: "<p>v2</p>" });
+    await admin.put("/api/projects/billing/documents/page", { content: html, type: "html" });
+    await admin.put("/api/projects/billing/documents/page", { content: "<p>v2</p>" });
 
-    const latest = await admin.get("/api/projects/billing/artifacts/page/content");
+    const latest = await admin.get("/api/projects/billing/documents/page/content");
     expect(latest.text).toBe("<p>v2</p>");
-    expect(latest.headers.get("x-artifact-version")).toBe("2");
+    expect(latest.headers.get("x-document-version")).toBe("2");
     expect(latest.headers.get("content-security-policy")).toContain("sandbox");
     expect(latest.headers.get("content-disposition")).toMatch(/^attachment/);
     expect(latest.headers.get("x-content-type-options")).toBe("nosniff");
 
-    const v1 = await admin.get("/api/projects/billing/artifacts/page/content?v=1");
+    const v1 = await admin.get("/api/projects/billing/documents/page/content?v=1");
     expect(v1.text).toBe(html);
     expect(v1.headers.get("cache-control")).toContain("immutable");
-    const cached = await admin.get("/api/projects/billing/artifacts/page/content?v=1", {
+    const cached = await admin.get("/api/projects/billing/documents/page/content?v=1", {
       "if-none-match": v1.headers.get("etag")!,
     });
     expect(cached.status).toBe(304);
-    expect((await admin.get("/api/projects/billing/artifacts/page/content?v=9")).status).toBe(404);
+    expect((await admin.get("/api/projects/billing/documents/page/content?v=9")).status).toBe(404);
 
-    await admin.put("/api/projects/billing/artifacts/notes", { content: "# Notes", filename: "notes.md" });
-    const md = await admin.get("/api/projects/billing/artifacts/notes/content");
+    await admin.put("/api/projects/billing/documents/notes", { content: "# Notes", filename: "notes.md" });
+    const md = await admin.get("/api/projects/billing/documents/notes/content");
     expect(md.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
     expect(md.headers.get("content-disposition")).toMatch(/^inline/);
   });
 
   it("stores binary content sent as base64", async () => {
     const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2, 255]);
-    const r = await admin.put("/api/projects/billing/artifacts/logo", {
+    const r = await admin.put("/api/projects/billing/documents/logo", {
       content: png.toString("base64"),
       encoding: "base64",
       filename: "logo.png",
     });
-    expect(r.body.artifact).toMatchObject({ type: "image", latest: { mimeType: "image/png", size: png.length } });
-    const res = await env.app.request("http://localhost:8080/api/projects/billing/artifacts/logo/content", {
+    expect(r.body.document).toMatchObject({ type: "image", latest: { mimeType: "image/png", size: png.length } });
+    const res = await env.app.request("http://localhost:8080/api/projects/billing/documents/logo/content", {
       headers: { cookie: admin.cookie! },
     });
     expect(Buffer.from(await res.arrayBuffer())).toEqual(png);
-    expect((await admin.put("/api/projects/billing/artifacts/bad", { content: "!!!", encoding: "base64" })).status).toBe(400);
+    expect((await admin.put("/api/projects/billing/documents/bad", { content: "!!!", encoding: "base64" })).status).toBe(400);
   });
 
   it("enforces the size limit", async () => {
-    const r = await admin.put("/api/projects/billing/artifacts/big", { content: "x".repeat(2000) });
+    const r = await admin.put("/api/projects/billing/documents/big", { content: "x".repeat(2000) });
     expect(r.status).toBe(413);
   });
 
   it("resolves references", async () => {
-    await admin.put("/api/projects/billing/artifacts/spec", { content: "one" });
-    await admin.put("/api/projects/billing/artifacts/spec", { content: "two" });
+    await admin.put("/api/projects/billing/documents/spec", { content: "one" });
+    await admin.put("/api/projects/billing/documents/spec", { content: "two" });
     const r = await admin.get("/api/resolve?ref=billing/spec@v1");
-    expect(r.body.artifact).toMatchObject({ ref: "billing/spec", latestVersion: 2, version: { version: 1, ref: "billing/spec@v1" } });
-    expect((await admin.get("/api/resolve?ref=billing/spec")).body.artifact.version.version).toBe(2);
+    expect(r.body.document).toMatchObject({ ref: "billing/spec", latestVersion: 2, version: { version: 1, ref: "billing/spec@v1" } });
+    expect((await admin.get("/api/resolve?ref=billing/spec")).body.document.version.version).toBe(2);
     expect((await admin.get("/api/resolve?ref=billing/spec@v5")).status).toBe(404);
     expect((await admin.get("/api/resolve?ref=not a ref")).status).toBe(400);
   });
 
   it("soft-deletes and restores", async () => {
-    await admin.put("/api/projects/billing/artifacts/gone", { content: "searchable words" });
-    expect((await admin.delete("/api/projects/billing/artifacts/gone")).status).toBe(204);
+    await admin.put("/api/projects/billing/documents/gone", { content: "searchable words" });
+    expect((await admin.delete("/api/projects/billing/documents/gone")).status).toBe(204);
     expect((await admin.get("/api/search?q=searchable")).body.items).toHaveLength(0);
-    expect((await admin.get("/api/projects/billing/artifacts?deleted=true")).body.items).toHaveLength(1);
-    expect((await admin.post("/api/projects/billing/artifacts/gone/restore")).status).toBe(200);
+    expect((await admin.get("/api/projects/billing/documents?deleted=true")).body.items).toHaveLength(1);
+    expect((await admin.post("/api/projects/billing/documents/gone/restore")).status).toBe(200);
     expect((await admin.get("/api/search?q=searchable")).body.items).toHaveLength(1);
   });
 });
@@ -177,19 +177,19 @@ describe("tags and search", () => {
   beforeEach(async () => {
     await admin.post("/api/projects", { name: "Billing", slug: "billing" });
     await admin.post("/api/projects", { name: "Onboarding", slug: "onboarding" });
-    await admin.put("/api/projects/billing/artifacts/invoice-flow", {
+    await admin.put("/api/projects/billing/documents/invoice-flow", {
       title: "Invoice flow",
       type: "mermaid",
       content: "graph TD; Customer-->Invoice",
       tags: ["client:acme", "diagram"],
     });
-    await admin.put("/api/projects/onboarding/artifacts/welcome", {
+    await admin.put("/api/projects/onboarding/documents/welcome", {
       title: "Welcome email",
       type: "markdown",
       content: "Hello and welcome to the invoicing product",
       tags: ["client:acme"],
     });
-    await admin.put("/api/projects/onboarding/artifacts/checklist", {
+    await admin.put("/api/projects/onboarding/documents/checklist", {
       title: "Checklist",
       content: "steps to finish setup",
       tags: ["status/final"],
@@ -213,7 +213,7 @@ describe("tags and search", () => {
       expect(matches.every((m: string) => m.startsWith("invoic"))).toBe(true);
     }
 
-    const scoped = await admin.get("/api/projects/onboarding/artifacts?q=invoic");
+    const scoped = await admin.get("/api/projects/onboarding/documents?q=invoic");
     expect(scoped.body.items.map((i: any) => i.slug)).toEqual(["welcome"]);
 
     expect((await admin.get('/api/search?q="))')).body.items).toEqual([]);
@@ -223,7 +223,7 @@ describe("tags and search", () => {
   });
 
   it("keeps snippet highlights exact when content contains markdown emphasis", async () => {
-    await admin.put("/api/projects/billing/artifacts/notes", {
+    await admin.put("/api/projects/billing/documents/notes", {
       type: "markdown",
       content: "Some **bold** words, then the **refund** policy and more **bold** text",
     });
@@ -245,14 +245,14 @@ describe("tags and search", () => {
   });
 
   it("edits tags, including ones with / and :", async () => {
-    const base = "/api/projects/onboarding/artifacts/checklist/tags";
+    const base = "/api/projects/onboarding/documents/checklist/tags";
     const removed = await admin.delete(`${base}/${encodeURIComponent("status/final")}`);
     expect(removed.status).toBe(200);
-    expect(removed.body.artifact.tags).toEqual([]);
+    expect(removed.body.document.tags).toEqual([]);
 
     await admin.post(base, { tags: ["Needs Review"] });
     const set = await admin.put(base, { tags: ["client:acme", "client:acme"] });
-    expect(set.body.artifact.tags).toEqual(["client:acme"]);
+    expect(set.body.document.tags).toEqual(["client:acme"]);
     expect((await admin.post(base, { tags: ["bad tag!"] })).status).toBe(400);
   });
 

@@ -6,7 +6,9 @@ import { openDb } from "./db/index.js";
 import { createPreviewApp } from "./preview/app.js";
 import { BlobStore } from "./storage/blobs.js";
 import { embeddingsEnabled, startEmbeddingIndexer } from "./services/embeddings.js";
+import { detectTools, startExtractor } from "./services/extract.js";
 import { purgeExpiredOAuth } from "./services/oauth.js";
+import { purgeExpiredUploads } from "./services/uploads.js";
 import { purgeExpiredSessions } from "./services/users.js";
 import type { Ctx } from "./services/context.js";
 
@@ -17,6 +19,7 @@ const ctx: Ctx = { db, blobs: new BlobStore(config.dataDir), config };
 const housekeeping = () => {
   purgeExpiredSessions(ctx);
   purgeExpiredOAuth(ctx);
+  purgeExpiredUploads(ctx);
 };
 housekeeping();
 const sweep = setInterval(housekeeping, 60 * 60 * 1000);
@@ -33,10 +36,15 @@ const preview = serve(
 console.log(`Data directory: ${config.dataDir}`);
 const stopIndexer = embeddingsEnabled(ctx) ? startEmbeddingIndexer(ctx) : () => {};
 if (config.embeddings) console.log(`Semantic search: ${config.embeddings.model} at ${config.embeddings.url}`);
+const stopExtractor = startExtractor(ctx);
+const tools = detectTools();
+const missing = Object.entries(tools).filter(([, ok]) => !ok).map(([name]) => name);
+console.log(`Text extraction: ${missing.length ? `missing ${missing.join(", ")}` : "pdftotext, Tesseract and ffmpeg found"}; transcription ${config.transcription ? `at ${config.transcription.url}` : "off (TRANSCRIBE_URL unset)"}`);
 
 function shutdown(signal: string) {
   console.log(`${signal} received, shutting down`);
   stopIndexer();
+  stopExtractor();
   let open = 2;
   const done = () => {
     if (--open > 0) return;

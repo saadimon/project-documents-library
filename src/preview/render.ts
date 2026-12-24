@@ -1,29 +1,13 @@
 import { marked } from "marked";
-import type { ArtifactType } from "../lib/artifact-types.js";
+import type { DocumentType } from "../lib/document-types.js";
+import { canRenderFile, renderFile } from "./files.js";
+import { CDN, escapeHtml, page, scriptJson, type RenderedPreview } from "./page.js";
 
-/**
- * Renders an artifact version as a standalone page for the preview origin.
- *
- * Every page is sent with a CSP `sandbox` directive (without allow-same-origin), so even
- * if someone opens a preview link directly it runs in an opaque origin: it cannot read
- * cookies or storage, and it cannot call either origin's API with credentials.
- */
-export interface RenderedPreview {
-  html: string;
-  /** Content-Security-Policy, minus frame-ancestors (added by the server). */
-  csp: string;
-}
-
-export const CDN = {
-  esm: "https://esm.sh",
-  babel: "https://unpkg.com/@babel/standalone@7/babel.min.js",
-  tailwind: "https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4",
-  mermaid: "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs",
-} as const;
+/** Renders a document version as a standalone page for the preview origin (see page.ts). */
 
 const STATIC_CSP = "sandbox; default-src 'none'; img-src data: https:; style-src 'unsafe-inline'";
 
-/** For HTML and React artifacts, which are full programs: scripts run, but sandboxed. */
+/** For HTML and React documents, which are full programs: scripts run, but sandboxed. */
 const SCRIPT_CSP = [
   "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads",
   "default-src 'none'",
@@ -45,42 +29,6 @@ const MERMAID_CSP = [
   "font-src data: https:",
 ].join("; ");
 
-export function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-/** JSON that is safe to place inside a <script> element. */
-export function scriptJson(value: unknown): string {
-  return JSON.stringify(value)
-    .replace(/</g, "\\u003c")
-    .replace(/>/g, "\\u003e")
-    .replace(/&/g, "\\u0026")
-    .replace(/\u2028/g, "\\u2028")
-    .replace(/\u2029/g, "\\u2029");
-}
-
-const BASE_STYLE = `
-  :root { color-scheme: light dark; font-family: ui-sans-serif, system-ui, sans-serif; }
-  body { margin: 0; padding: 24px; line-height: 1.6; color: CanvasText; background: Canvas; }
-  .error { font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; padding: 16px;
-           border-radius: 8px; background: #fdecec; color: #8a1c1c; border: 1px solid #f3b7b7; }
-`;
-
-function page(title: string, head: string, body: string, style = ""): string {
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<title>${escapeHtml(title)}</title>
-<style>${BASE_STYLE}${style}</style>
-${head}</head><body>${body}</body></html>`;
-}
-
 const MARKDOWN_STYLE = `
   body { max-width: 760px; margin: 0 auto; padding: 32px 24px; }
   pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
@@ -95,7 +43,7 @@ const IMAGE_STYLE = `
   img { max-width: 100%; max-height: calc(100vh - 48px); object-fit: contain; }
 `;
 
-/** Loads a React component artifact: transpiles JSX/TSX in the page and renders its default export. */
+/** Loads a React component document: transpiles JSX/TSX in the page and renders its default export. */
 function reactPage(title: string, source: string): string {
   const importMap = {
     imports: {
@@ -121,22 +69,22 @@ const rewriteImports = () => ({
       const spec = src.value;
       if (/^(\\.|\\/|https?:)/.test(spec) || /^react(-dom)?(\\/|$)/.test(spec)) return;
       if (spec.startsWith("@/")) {
-        throw new Error("This artifact imports " + spec + ", a file from the app it was written for; it cannot be previewed on its own.");
+        throw new Error("This document imports " + spec + ", a file from the app it was written for; it cannot be previewed on its own.");
       }
       src.value = "${CDN.esm}/" + spec + "?external=react,react-dom";
     },
   },
 });
 try {
-  const source = JSON.parse(document.getElementById("artifact-source").textContent);
+  const source = JSON.parse(document.getElementById("document-source").textContent);
   const { code } = Babel.transform(source, {
-    filename: "artifact.tsx",
+    filename: "document.tsx",
     presets: [["react", { runtime: "automatic" }], ["typescript", { isTSX: true, allExtensions: true }]],
     plugins: [rewriteImports],
   });
   const mod = await import(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
   const Component = mod.default ?? Object.values(mod).find((v) => typeof v === "function");
-  if (!Component) throw new Error("The artifact has no default export to render.");
+  if (!Component) throw new Error("The document has no default export to render.");
   const [{ createElement }, { createRoot }] = await Promise.all([import("react"), import("react-dom/client")]);
   createRoot(document.getElementById("root")).render(createElement(Component));
 } catch (err) {
@@ -148,7 +96,7 @@ try {
 <script src="${CDN.tailwind}"></script>
 <script src="${CDN.babel}"></script>`,
     `<div id="root"></div>
-<script id="artifact-source" type="application/json">${scriptJson(source)}</script>
+<script id="document-source" type="application/json">${scriptJson(source)}</script>
 <script type="module">${runner}</script>`,
     "body { padding: 0; }",
   );
@@ -174,36 +122,46 @@ catch (err) {
   );
 }
 
+/** Text formats rendered from their source here; binary ones by files.ts. */
+const TEXT_PREVIEWS: ReadonlySet<DocumentType> = new Set(["html", "react", "markdown", "svg", "mermaid"]);
+
+/** Whether a version of this type and MIME type has a rendered preview. */
+export function canRender(type: DocumentType, mimeType: string): boolean {
+  return TEXT_PREVIEWS.has(type) ? type !== "svg" || mimeType === "image/svg+xml" : canRenderFile(type, mimeType);
+}
+
+/**
+ * The preview page for a version. `load` reads the file, for formats rendered from source;
+ * binary formats are loaded by the page itself from `rawUrl`, which streams and seeks.
+ */
 export function renderPreview(
-  type: ArtifactType,
-  mimeType: string,
-  data: Buffer,
-  title: string,
+  target: { type: DocumentType; mimeType: string; title: string },
+  load: () => Buffer,
+  rawUrl: string,
 ): RenderedPreview | null {
+  const { type, title } = target;
+  if (!canRender(type, target.mimeType)) return null;
   switch (type) {
     case "html":
-      return { html: data.toString("utf8"), csp: SCRIPT_CSP };
+      return { html: load().toString("utf8"), csp: SCRIPT_CSP };
     case "react":
-      return { html: reactPage(title, data.toString("utf8")), csp: SCRIPT_CSP };
+      return { html: reactPage(title, load().toString("utf8")), csp: SCRIPT_CSP };
     case "mermaid":
-      return { html: mermaidPage(title, data.toString("utf8")), csp: MERMAID_CSP };
+      return { html: mermaidPage(title, load().toString("utf8")), csp: MERMAID_CSP };
     case "markdown": {
       // Raw HTML inside the markdown is kept, but this page's CSP forbids every script.
-      const body = marked.parse(data.toString("utf8"), { async: false, gfm: true });
+      const body = marked.parse(load().toString("utf8"), { async: false, gfm: true });
       return { html: page(title, "", body, MARKDOWN_STYLE), csp: STATIC_CSP };
     }
-    case "svg":
-    case "image": {
+    case "svg": {
       // As an <img>, an SVG's scripts never run.
-      const mime = type === "svg" ? "image/svg+xml" : mimeType;
-      if (!mime.startsWith("image/")) return null;
-      const src = `data:${mime};base64,${data.toString("base64")}`;
+      const src = `data:image/svg+xml;base64,${load().toString("base64")}`;
       return {
         html: page(title, "", `<img src="${src}" alt="${escapeHtml(title)}">`, IMAGE_STYLE),
         csp: "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",
       };
     }
     default:
-      return null;
+      return renderFile(type, title, rawUrl);
   }
 }

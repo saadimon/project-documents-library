@@ -49,30 +49,30 @@ const search = async (client: { get: (u: string) => Promise<{ body: any }> }, q:
   (await client.get(`/api/search?q=${encodeURIComponent(q)}`)).body.items as { ref: string; match: string }[];
 
 describe("semantic search", () => {
-  it("finds artifacts by meaning, within what the user may see, and re-embeds on change", async () => {
+  it("finds documents by meaning, within what the user may see, and re-embeds on change", async () => {
     env = makeApp({ embeddings: { url: embedUrl, model: "test-model" } });
     const { client: admin } = await setupAdmin(env.app);
     const { client: member } = await addUser(env.app, admin, "m@example.com");
     await admin.post("/api/projects", { name: "Team", visibility: "workspace" });
     await admin.post("/api/projects", { name: "Private" });
-    await admin.put("/api/projects/team/artifacts/invoice", { title: "Invoice template", type: "markdown", content: "Line items, totals and a receipt footer." });
-    await admin.put("/api/projects/team/artifacts/auth", { title: "Auth flow", type: "markdown", content: "Login screen with password reset." });
-    await admin.put("/api/projects/private/artifacts/payroll", { title: "Payroll invoice", type: "text", content: "Payment run for staff." });
+    await admin.put("/api/projects/team/documents/invoice", { title: "Invoice template", type: "markdown", content: "Line items, totals and a receipt footer." });
+    await admin.put("/api/projects/team/documents/auth", { title: "Auth flow", type: "markdown", content: "Login screen with password reset." });
+    await admin.put("/api/projects/private/documents/payroll", { title: "Payroll invoice", type: "text", content: "Payment run for staff." });
 
     expect(embeddingStatus(env.ctx)).toMatchObject({ enabled: true, pending: 3, indexed: 0 });
     expect(await indexPending(env.ctx)).toBe(3);
     expect(embeddingStatus(env.ctx)).toMatchObject({ pending: 0, indexed: 3 });
 
-    // No artifact contains "billing": these are matches by meaning only.
+    // No document contains "billing": these are matches by meaning only.
     expect(await search(member, "billing")).toEqual([expect.objectContaining({ ref: "team/invoice", match: "meaning" })]);
     expect((await search(admin, "billing")).map((i) => i.ref).sort()).toEqual(["private/payroll", "team/invoice"]);
     // A keyword hit that is also close in meaning is marked as both.
     expect((await search(member, "invoice"))[0]).toMatchObject({ ref: "team/invoice", match: "both" });
-    // Unrelated queries find nothing, rather than the nearest artifacts.
+    // Unrelated queries find nothing, rather than the nearest documents.
     expect(await search(member, "flowchart")).toEqual([]);
 
-    // Editing marks the artifact for re-embedding; unchanged ones are left alone.
-    await admin.patch("/api/projects/team/artifacts/auth", { description: "Flowchart diagram, with a chart of each step" });
+    // Editing marks the document for re-embedding; unchanged ones are left alone.
+    await admin.patch("/api/projects/team/documents/auth", { description: "Flowchart diagram, with a chart of each step" });
     expect(embeddingStatus(env.ctx)).toMatchObject({ pending: 1 });
     const before = calls;
     expect(await indexPending(env.ctx)).toBe(1);
@@ -84,7 +84,7 @@ describe("semantic search", () => {
     env = makeApp({ embeddings: { url: "http://127.0.0.1:9", model: "test-model" } });
     const { client: admin } = await setupAdmin(env.app);
     await admin.post("/api/projects", { name: "Team" });
-    await admin.put("/api/projects/team/artifacts/invoice", { title: "Invoice template", type: "text", content: "Totals" });
+    await admin.put("/api/projects/team/documents/invoice", { title: "Invoice template", type: "text", content: "Totals" });
     await expect(indexPending(env.ctx)).rejects.toThrow();
     expect(embeddingStatus(env.ctx)).toMatchObject({ pending: 1, indexed: 0 });
     expect(await search(admin, "invoice")).toEqual([expect.objectContaining({ ref: "team/invoice", match: "keyword" })]);

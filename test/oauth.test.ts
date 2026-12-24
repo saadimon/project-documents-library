@@ -153,7 +153,7 @@ describe("OAuth for MCP clients", () => {
     const { verifier, challenge } = pkce();
     const code = await authorize(client.client_id, challenge, { readOnly: true });
     const ro = await token({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: client.client_id, code_verifier: verifier });
-    expect(ro.body.scope).toBe("artifacts:read");
+    expect(ro.body.scope).toBe("documents:read");
     const save = await mcp(ro.body.access_token, "tools/call", { name: "create_project", arguments: { name: "Nope" } });
     expect(save.body.result.isError).toBe(true);
   });

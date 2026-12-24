@@ -59,22 +59,22 @@ export function normalizeTags(raw: string[]): string[] {
   return [...new Set(raw.map(normalizeTag))].sort();
 }
 
-export interface ArtifactRef {
+export interface DocumentRef {
   project: string;
-  artifact: string;
+  document: string;
   version?: number;
 }
 
-/** Parses "project/artifact" or "project/artifact@v3" (the "v" is optional). */
-export function parseRef(ref: string): ArtifactRef {
+/** Parses "project/document" or "project/document@v3" (the "v" is optional). */
+export function parseRef(ref: string): DocumentRef {
   const m = /^([a-z0-9-]+)\/([a-z0-9-]+)(?:@v?(\d+))?$/.exec(ref.trim());
   if (!m) {
-    throw badRequest(`Invalid reference "${ref}": expected project/artifact or project/artifact@v3`);
+    throw badRequest(`Invalid reference "${ref}": expected project/document or project/document@v3`);
   }
-  const [, project, artifact, version] = m as unknown as [string, string, string, string | undefined];
-  return { project, artifact, ...(version ? { version: Number(version) } : {}) };
+  const [, project, document, version] = m as unknown as [string, string, string, string | undefined];
+  return { project, document, ...(version ? { version: Number(version) } : {}) };
 }
 
-export function formatRef(project: string, artifact: string, version?: number): string {
-  return version ? `${project}/${artifact}@v${version}` : `${project}/${artifact}`;
+export function formatRef(project: string, document: string, version?: number): string {
+  return version ? `${project}/${document}@v${version}` : `${project}/${document}`;
 }

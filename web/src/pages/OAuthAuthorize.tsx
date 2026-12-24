@@ -65,7 +65,7 @@ export function OAuthAuthorizePage() {
   return (
     <AuthCard title={`Connect ${client.name}?`}>
       <p>
-        <strong>{client.name}</strong> wants to use your Artifact Compiler account
+        <strong>{client.name}</strong> wants to use your Project Documents Library account
         {me ? (
           <>
             {" "}
@@ -75,8 +75,8 @@ export function OAuthAuthorizePage() {
         . It will be able to:
       </p>
       <ul className="consent-list">
-        <li>Search and read artifacts in every project you can see</li>
-        {!effectiveReadOnly && <li>Save artifacts and new versions, create projects and tag artifacts, as you</li>}
+        <li>Search and read documents in every project you can see</li>
+        {!effectiveReadOnly && <li>Save documents and new versions, create projects and tag documents, as you</li>}
       </ul>
       <label className="checkbox">
         <input type="checkbox" checked={effectiveReadOnly} disabled={readOnlyRequested} onChange={(e) => setReadOnly(e.target.checked)} />

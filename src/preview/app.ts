@@ -1,12 +1,14 @@
 import { Hono } from "hono";
-import { previewTarget } from "../services/artifacts.js";
+import { fileResponse } from "../lib/file-response.js";
+import { previewTarget } from "../services/documents.js";
 import type { Ctx } from "../services/context.js";
-import { escapeHtml, renderPreview } from "./render.js";
+import { escapeHtml, rawHeaders } from "./page.js";
+import { renderPreview } from "./render.js";
 import { shareRoutes } from "./share.js";
 import { verifyPreview } from "./token.js";
 
 /**
- * The preview server. It runs on its own origin (PREVIEW_URL) so that artifact code
+ * The preview server. It runs on its own origin (PREVIEW_URL) so that document code
  * never shares an origin with the app, and it has no sessions: a request is honoured
  * only if it carries a valid signed link from the app.
  */
@@ -37,13 +39,24 @@ export function createPreviewApp(ctx: Ctx) {
 
   app.get("/healthz", (c) => c.json({ ok: true }));
 
-  app.get("/v/:token", (c) => {
-    const claims = verifyPreview(ctx.config.secretKey, c.req.param("token"));
-    if (!claims) return notAvailable("This preview link is invalid or has expired. Reopen it from the artifact page.", 410);
+  const verified = (token: string) => {
+    const claims = verifyPreview(ctx.config.secretKey, token);
+    if (!claims) return notAvailable("This preview link is invalid or has expired. Reopen it from the document page.", 410);
     const target = previewTarget(ctx, claims.vid);
-    if (!target || target.deleted_at) return notAvailable("This artifact is no longer available.", 404);
-    const rendered = renderPreview(target.type, target.mime_type, ctx.blobs.get(target.blob_hash), target.title);
-    if (!rendered) return notAvailable("This artifact type has no rendered preview.", 404);
+    if (!target || target.deleted_at) return notAvailable("This document is no longer available.", 404);
+    return target;
+  };
+
+  app.get("/v/:token", (c) => {
+    const token = c.req.param("token");
+    const target = verified(token);
+    if (target instanceof Response) return target;
+    const rendered = renderPreview(
+      { type: target.type, mimeType: target.mime_type, title: target.title },
+      () => ctx.blobs.get(target.blob_hash),
+      `${ctx.config.previewUrl}/v/${token}/raw`,
+    );
+    if (!rendered) return notAvailable("This document type has no rendered preview.", 404);
     return new Response(rendered.html, {
       headers: {
         ...common,
@@ -52,6 +65,17 @@ export function createPreviewApp(ctx: Ctx) {
         "Content-Security-Policy": `${rendered.csp}; frame-ancestors ${appOrigin}`,
         "Cache-Control": "private, max-age=300",
       },
+    });
+  });
+
+  // The file itself, for preview pages that load it: images, media, PDF, Word, Excel.
+  app.get("/v/:token/raw", (c) => {
+    const target = verified(c.req.param("token"));
+    if (target instanceof Response) return target;
+    return fileResponse(ctx.blobs.pathFor(target.blob_hash), c.req.header("range"), {
+      ...common,
+      ...rawHeaders(target.mime_type),
+      "Cache-Control": "private, max-age=300",
     });
   });
 

@@ -1,31 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { api, ARTIFACT_TYPES, paths, type ArtifactType, type SaveBody, type SavedArtifact } from "../api";
-import { TYPE_LABELS } from "../format";
-import { invalidateArtifacts } from "../queries";
+import { api, DOCUMENT_TYPES, paths, uploadFile, type DocumentType, type SaveBody, type SavedDocument } from "../api";
+import { bytes, TYPE_LABELS } from "../format";
+import { invalidateDocuments } from "../queries";
 import { TagInput } from "./TagInput";
 import { Button, Dialog, ErrorBox, Field, Tabs } from "./ui";
-
-const TEXT_EXTENSIONS = /\.(html?|jsx|tsx|ts|js|mjs|md|markdown|svg|mmd|mermaid|json|csv|txt|css|py|rb|go|rs|java|kt|swift|sh|sql|ya?ml|toml|xml)$/i;
-
-interface Loaded {
-  content: string;
-  encoding: "utf8" | "base64";
-  filename: string;
-  mimeType?: string;
-  size: number;
-}
-
-async function readFile(file: File): Promise<Loaded> {
-  const textual = file.type.startsWith("text/") || file.type === "application/json" || TEXT_EXTENSIONS.test(file.name);
-  const base = { filename: file.name, size: file.size, ...(file.type ? { mimeType: file.type } : {}) };
-  if (textual) return { ...base, content: await file.text(), encoding: "utf8" };
-  const buf = new Uint8Array(await file.arrayBuffer());
-  let binary = "";
-  for (let i = 0; i < buf.length; i += 0x8000) binary += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-  return { ...base, content: btoa(binary), encoding: "base64" };
-}
 
 function ContentInput({
   source,
@@ -34,15 +14,16 @@ function ContentInput({
   setPasted,
   file,
   setFile,
+  progress,
 }: {
   source: "paste" | "upload";
   setSource: (s: "paste" | "upload") => void;
   pasted: string;
   setPasted: (s: string) => void;
-  file: Loaded | null;
-  setFile: (f: Loaded | null) => void;
+  file: File | null;
+  setFile: (f: File | null) => void;
+  progress: number | null;
 }) {
-  const [readError, setReadError] = useState<string | null>(null);
   return (
     <div className="field">
       <span className="label">Content</span>
@@ -51,8 +32,8 @@ function ContentInput({
         value={source}
         onChange={setSource}
         tabs={[
-          { id: "paste", label: "Paste" },
           { id: "upload", label: "Upload a file" },
+          { id: "paste", label: "Paste text" },
         ]}
       />
       {source === "paste" ? (
@@ -61,32 +42,28 @@ function ContentInput({
           rows={12}
           value={pasted}
           onChange={(e) => setPasted(e.target.value)}
-          placeholder="Paste the artifact's code or text"
-          aria-label="Artifact content"
+          placeholder="Paste text, Markdown, HTML or code"
+          aria-label="Document content"
           spellCheck={false}
         />
       ) : (
         <div className="file-drop">
           <input
             type="file"
-            aria-label="Artifact file"
-            onChange={async (e) => {
-              const f = e.target.files?.[0];
-              setReadError(null);
-              if (!f) return setFile(null);
-              try {
-                setFile(await readFile(f));
-              } catch {
-                setReadError("Could not read that file.");
-              }
-            }}
+            aria-label="Document file"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           />
           {file && (
             <p className="hint">
-              {file.filename} · {file.encoding === "base64" ? "binary" : "text"} · {(file.size / 1024).toFixed(1)} KB
+              {file.name} · {bytes(file.size)}
             </p>
           )}
-          {readError && <p className="field-error">{readError}</p>}
+          {progress !== null && (
+            <progress className="upload-progress" value={progress} max={1} aria-label="Upload progress">
+              {Math.round(progress * 100)}%
+            </progress>
+          )}
+          <p className="hint">PDFs, Office files, images, audio and video become searchable once their text is read.</p>
         </div>
       )}
     </div>
@@ -94,9 +71,9 @@ function ContentInput({
 }
 
 /**
- * Creates an artifact in a project, or (with `existing`) uploads a new version of one.
+ * Creates a document in a project, or (with `existing`) uploads a new version of one.
  */
-export function SaveArtifactDialog({
+export function SaveDocumentDialog({
   open,
   onClose,
   project,
@@ -105,20 +82,21 @@ export function SaveArtifactDialog({
   open: boolean;
   onClose: () => void;
   project: string;
-  existing?: { slug: string; title: string; type: ArtifactType };
+  existing?: { slug: string; title: string; type: DocumentType };
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
-  const [type, setType] = useState<ArtifactType | "">("");
+  const [type, setType] = useState<DocumentType | "">("");
   const [tags, setTags] = useState<string[]>([]);
   const [description, setDescription] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
   const [message, setMessage] = useState("");
-  const [source, setSource] = useState<"paste" | "upload">("paste");
+  const [source, setSource] = useState<"paste" | "upload">("upload");
   const [pasted, setPasted] = useState("");
-  const [file, setFile] = useState<Loaded | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const reset = () => {
@@ -131,38 +109,48 @@ export function SaveArtifactDialog({
     setMessage("");
     setPasted("");
     setFile(null);
+    setProgress(null);
     setNotice(null);
     save.reset();
   };
 
   const save = useMutation({
-    mutationFn: (body: SaveBody) =>
-      existing
-        ? api.put<{ artifact: SavedArtifact }>(paths.artifact(project, existing.slug), body)
-        : api.post<{ artifact: SavedArtifact }>(`${paths.project(project)}/artifacts`, body),
-    onSuccess: ({ artifact }) => {
-      invalidateArtifacts(qc);
-      if (artifact.unchanged) {
-        setNotice(`This content is identical to v${artifact.latestVersion}, so no new version was recorded.`);
+    mutationFn: async (body: SaveBody) => {
+      // Files stream to the server first; the save then names the upload.
+      if (source === "upload" && file) {
+        setProgress(0);
+        try {
+          body.upload = (await uploadFile(file, setProgress)).upload;
+        } finally {
+          setProgress(null);
+        }
+      }
+      return existing
+        ? api.put<{ document: SavedDocument }>(paths.document(project, existing.slug), body)
+        : api.post<{ document: SavedDocument }>(`${paths.project(project)}/documents`, body);
+    },
+    onSuccess: ({ document: saved }) => {
+      invalidateDocuments(qc);
+      if (saved.unchanged) {
+        setNotice(`This content is identical to v${saved.latestVersion}, so no new version was recorded.`);
         return;
       }
       reset();
       onClose();
-      navigate(`/p/${project}/a/${artifact.slug}`);
+      navigate(`/p/${project}/d/${saved.slug}`);
     },
   });
 
-  const content = source === "paste" ? (pasted ? { content: pasted, encoding: "utf8" as const } : null) : file;
+  const hasContent = source === "paste" ? pasted !== "" : file !== null;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!content) return;
+    if (!hasContent) return;
     setNotice(null);
-    const body: SaveBody = {
-      content: content.content,
-      encoding: content.encoding,
-      ...(source === "upload" && file ? { filename: file.filename, ...(file.mimeType ? { mimeType: file.mimeType } : {}) } : {}),
-    };
+    const body: SaveBody =
+      source === "upload" && file
+        ? { filename: file.name, ...(file.type ? { mimeType: file.type } : {}) }
+        : { content: pasted, encoding: "utf8" };
     if (existing) {
       if (message.trim()) body.message = message.trim();
     } else {
@@ -187,31 +175,31 @@ export function SaveArtifactDialog({
     <Dialog
       open={open}
       onClose={close}
-      title={existing ? `New version of ${existing.title}` : "New artifact"}
+      title={existing ? `New version of ${existing.title}` : "New document"}
       wide
       footer={
         <>
           <Button onClick={close}>Cancel</Button>
-          <Button variant="primary" type="submit" form="save-artifact" busy={save.isPending} disabled={!content || needsTitle}>
-            {existing ? "Save version" : "Create artifact"}
+          <Button variant="primary" type="submit" form="save-document" busy={save.isPending} disabled={!hasContent || needsTitle}>
+            {existing ? "Save version" : "Create document"}
           </Button>
         </>
       }
     >
-      <form id="save-artifact" onSubmit={submit} className="form">
+      <form id="save-document" onSubmit={submit} className="form">
         {!existing && (
           <>
             <div className="form-row">
               <Field label="Title">
                 {(id) => (
-                  <input id={id} className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Pricing table" autoFocus />
+                  <input id={id} className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Q3 board deck" autoFocus />
                 )}
               </Field>
               <Field label="Type">
                 {(id) => (
-                  <select id={id} className="input" value={type} onChange={(e) => setType(e.target.value as ArtifactType | "")}>
+                  <select id={id} className="input" value={type} onChange={(e) => setType(e.target.value as DocumentType | "")}>
                     <option value="">Auto-detect</option>
-                    {ARTIFACT_TYPES.map((t) => (
+                    {DOCUMENT_TYPES.map((t) => (
                       <option key={t} value={t}>
                         {TYPE_LABELS[t]}
                       </option>
@@ -222,13 +210,13 @@ export function SaveArtifactDialog({
             </div>
             <Field label="Slug" hint="Used in references like project/slug@v2. Made from the title if left blank; it can't be changed later.">
               {(id) => (
-                <input id={id} className="input" value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} placeholder="pricing-table" pattern="[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?" />
+                <input id={id} className="input" value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} placeholder="q3-board-deck" pattern="[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?" />
               )}
             </Field>
             <Field label="Tags">{(id) => <TagInput id={id} value={tags} onChange={setTags} />}</Field>
           </>
         )}
-        <ContentInput source={source} setSource={setSource} pasted={pasted} setPasted={setPasted} file={file} setFile={setFile} />
+        <ContentInput source={source} setSource={setSource} pasted={pasted} setPasted={setPasted} file={file} setFile={setFile} progress={progress} />
         {existing ? (
           <Field label="What changed" hint="Optional note shown in the version history.">
             {(id) => <input id={id} className="input" value={message} onChange={(e) => setMessage(e.target.value)} />}
@@ -238,9 +226,9 @@ export function SaveArtifactDialog({
             <Field label="Description">
               {(id) => <textarea id={id} className="input" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />}
             </Field>
-            <Field label="Source link" hint="The chat or session it came from.">
+            <Field label="Source link" hint="Where it came from, such as a chat, a shared drive or a web page.">
               {(id) => (
-                <input id={id} type="url" className="input" value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://claude.ai/chat/…" />
+                <input id={id} type="url" className="input" value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://…" />
               )}
             </Field>
           </>

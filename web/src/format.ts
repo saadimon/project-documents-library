@@ -30,6 +30,12 @@ export function bytes(n: number): string {
 }
 
 export const TYPE_LABELS: Record<string, string> = {
+  pdf: "PDF",
+  word: "Word",
+  spreadsheet: "Spreadsheet",
+  presentation: "Slides",
+  audio: "Audio",
+  video: "Video",
   html: "HTML",
   react: "React",
   markdown: "Markdown",

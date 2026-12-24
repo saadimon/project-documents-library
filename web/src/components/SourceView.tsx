@@ -89,7 +89,7 @@ function CsvTable({ text }: { text: string }) {
   );
 }
 
-/** Shows an artifact's source. JSON can be pretty-printed and CSV shown as a table. */
+/** Shows a document's source. JSON can be pretty-printed and CSV shown as a table. */
 export function SourceView({ text, type }: { text: string; type: string }) {
   const [mode, setMode] = useState<"pretty" | "raw">("pretty");
   const pretty = useMemo(() => {

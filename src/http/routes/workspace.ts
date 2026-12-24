@@ -1,30 +1,37 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { ARTIFACT_TYPES } from "../../lib/artifact-types.js";
-import * as artifacts from "../../services/artifacts.js";
+import { DOCUMENT_TYPES } from "../../lib/document-types.js";
+import * as documents from "../../services/documents.js";
 import type { Ctx } from "../../services/context.js";
-import { searchArtifacts } from "../../services/search.js";
+import { searchDocuments } from "../../services/search.js";
+import { createUpload } from "../../services/uploads.js";
 import * as tags from "../../services/tags.js";
 import { actorOf, type Env } from "../env.js";
 import { body, query } from "../validate.js";
 import { searchQuery, toFilters } from "./projects.js";
 
-/** Cross-project routes: search, reference resolution and the shared tag vocabulary. */
+/** Cross-project routes: uploads, search, reference resolution and the shared tag vocabulary. */
 export function workspaceRoutes(ctx: Ctx) {
   const app = new Hono<Env>();
 
-  app.get("/search", async (c) => c.json(await searchArtifacts(ctx, actorOf(c), toFilters(query(c, searchQuery)))));
+  /**
+   * POST /api/uploads with the file as the raw body (any Content-Type). Streams to disk up
+   * to MAX_DOCUMENT_BYTES and returns an upload id to pass as `upload` when saving.
+   */
+  app.post("/uploads", async (c) => c.json(await createUpload(ctx, actorOf(c), c.req.raw.body), 201));
 
-  /** GET /api/resolve?ref=project/artifact@v3 */
+  app.get("/search", async (c) => c.json(await searchDocuments(ctx, actorOf(c), toFilters(query(c, searchQuery)))));
+
+  /** GET /api/resolve?ref=project/document@v3 */
   app.get("/resolve", (c) => {
     const { ref } = query(c, z.object({ ref: z.string().min(3).max(200) }));
-    return c.json({ artifact: artifacts.resolveRef(ctx, actorOf(c), ref) });
+    return c.json({ document: documents.resolveRef(ctx, actorOf(c), ref) });
   });
 
   app.get("/types", (c) => {
     actorOf(c);
     return c.json({
-      types: Object.entries(ARTIFACT_TYPES).map(([name, mimeType]) => ({ name, mimeType })),
+      types: Object.entries(DOCUMENT_TYPES).map(([name, mimeType]) => ({ name, mimeType })),
     });
   });
 

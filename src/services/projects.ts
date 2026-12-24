@@ -69,7 +69,7 @@ export const VISIBLE_SQL = `(? = 'admin' OR p.visibility = 'workspace' OR EXISTS
   SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = ?))`;
 export const visibleParams = (actor: Actor) => [actor.user.role, actor.user.id] as const;
 
-function publicProject(p: ProjectRow, extra: { access?: Access | null; artifactCount?: number } = {}) {
+function publicProject(p: ProjectRow, extra: { access?: Access | null; documentCount?: number } = {}) {
   return {
     id: p.id,
     slug: p.slug,
@@ -86,10 +86,10 @@ function publicProject(p: ProjectRow, extra: { access?: Access | null; artifactC
 }
 
 export function listProjects(ctx: Ctx, actor: Actor, opts: { includeArchived?: boolean } = {}) {
-  const rows = all<ProjectRow & { artifact_count: number; member_role: ProjectRole | null }>(
+  const rows = all<ProjectRow & { document_count: number; member_role: ProjectRole | null }>(
     ctx.db,
     `SELECT p.*,
-       (SELECT COUNT(*) FROM artifacts a WHERE a.project_id = p.id AND a.deleted_at IS NULL) AS artifact_count,
+       (SELECT COUNT(*) FROM documents a WHERE a.project_id = p.id AND a.deleted_at IS NULL) AS document_count,
        (SELECT role FROM project_members m WHERE m.project_id = p.id AND m.user_id = ?) AS member_role
      FROM projects p
      WHERE ${VISIBLE_SQL} AND (? OR p.archived_at IS NULL)
@@ -98,10 +98,10 @@ export function listProjects(ctx: Ctx, actor: Actor, opts: { includeArchived?: b
     ...visibleParams(actor),
     opts.includeArchived ? 1 : 0,
   );
-  return rows.map(({ artifact_count, member_role, ...p }) =>
+  return rows.map(({ document_count, member_role, ...p }) =>
     publicProject(p, {
       access: actor.user.role === "admin" ? "owner" : (member_role ?? "viewer"),
-      artifactCount: artifact_count,
+      documentCount: document_count,
     }),
   );
 }
@@ -156,7 +156,7 @@ export function createProject(
       ts,
     );
     audit(ctx, actor, "project.create", "project", row.id, { slug, visibility: row.visibility });
-    return publicProject(row, { access: "owner", artifactCount: 0 });
+    return publicProject(row, { access: "owner", documentCount: 0 });
   });
 }
 
@@ -164,14 +164,14 @@ export function getProject(ctx: Ctx, actor: Actor, slug: string) {
   const { project, access } = loadProject(ctx, actor, slug);
   const count = one<{ n: number }>(
     ctx.db,
-    "SELECT COUNT(*) AS n FROM artifacts WHERE project_id = ? AND deleted_at IS NULL",
+    "SELECT COUNT(*) AS n FROM documents WHERE project_id = ? AND deleted_at IS NULL",
     project.id,
   )!.n;
-  return publicProject(project, { access, artifactCount: count });
+  return publicProject(project, { access, documentCount: count });
 }
 
 /**
- * Slugs are part of every artifact reference (project/artifact@v3), so they cannot be
+ * Slugs are part of every document reference (project/document@v3), so they cannot be
  * changed here: a rename would break every link that already points at the project.
  */
 export function updateProject(
@@ -210,13 +210,13 @@ export function updateProject(
   return getProject(ctx, actor, slug);
 }
 
-/** Permanently deletes a project and all of its artifacts. Stored files are kept on disk. */
+/** Permanently deletes a project and all of its documents. Stored files are kept on disk. */
 export function deleteProject(ctx: Ctx, actor: Actor, slug: string): void {
   const { project } = loadProject(ctx, actor, slug, "owner");
   transaction(ctx.db, () => {
     run(
       ctx.db,
-      "DELETE FROM artifacts_fts WHERE artifact_id IN (SELECT id FROM artifacts WHERE project_id = ?)",
+      "DELETE FROM documents_fts WHERE document_id IN (SELECT id FROM documents WHERE project_id = ?)",
       project.id,
     );
     run(ctx.db, "DELETE FROM projects WHERE id = ?", project.id);

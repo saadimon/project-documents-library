@@ -38,10 +38,10 @@ describe("storage maintenance", () => {
     env = makeApp();
     const { client: admin } = await setupAdmin(env.app);
     for (const name of ["keep", "gone"]) await admin.post("/api/projects", { name });
-    await admin.put("/api/projects/keep/artifacts/notes", { content: "kept text", type: "text" });
-    await admin.put("/api/projects/keep/artifacts/shared", { content: "same bytes", type: "text" });
-    await admin.put("/api/projects/gone/artifacts/shared", { content: "same bytes", type: "text" });
-    await admin.put("/api/projects/gone/artifacts/orphan", { content: "only here", type: "text" });
+    await admin.put("/api/projects/keep/documents/notes", { content: "kept text", type: "text" });
+    await admin.put("/api/projects/keep/documents/shared", { content: "same bytes", type: "text" });
+    await admin.put("/api/projects/gone/documents/shared", { content: "same bytes", type: "text" });
+    await admin.put("/api/projects/gone/documents/orphan", { content: "only here", type: "text" });
     expect((await admin.delete("/api/projects/gone?confirm=gone")).status).toBe(204);
 
     const dry = await admin.post("/api/admin/storage/cleanup", { dryRun: true });
@@ -51,13 +51,13 @@ describe("storage maintenance", () => {
     expect((await admin.post("/api/admin/storage/cleanup", {})).body).toMatchObject({ dryRun: false, blobs: 1 });
     expect((await admin.get("/api/admin/system")).body.storage).toMatchObject({ unreferencedCount: 0, blobCount: 2 });
     // The blob shared with the deleted project is still referenced, so it stays.
-    expect((await admin.get("/api/projects/keep/artifacts/shared/content")).text).toBe("same bytes");
+    expect((await admin.get("/api/projects/keep/documents/shared/content")).text).toBe("same bytes");
 
     // Back up while running, then restore into an empty directory and read through the API.
     const res = await env.app.request(`${BASE}/api/admin/backup`, { headers: { cookie: admin.cookie! } });
     expect(res.status).toBe(200);
-    expect(res.headers.get("content-disposition")).toMatch(/attachment; filename="artifact-compiler-backup-.*\.tar\.gz"/);
-    const work = fs.mkdtempSync(path.join(os.tmpdir(), "cac-restore-"));
+    expect(res.headers.get("content-disposition")).toMatch(/attachment; filename="project-documents-backup-.*\.tar\.gz"/);
+    const work = fs.mkdtempSync(path.join(os.tmpdir(), "pdl-restore-"));
     extra.push(() => fs.rmSync(work, { recursive: true, force: true }));
     const archive = path.join(work, "backup.tar.gz");
     fs.writeFileSync(archive, Buffer.from(await res.arrayBuffer()));
@@ -73,8 +73,8 @@ describe("storage maintenance", () => {
     const app = createApp(ctx);
     const login = new Client(app);
     expect((await login.post("/api/auth/login", { email: "admin@example.com", password: "correct horse battery" })).status).toBe(200);
-    expect((await login.get("/api/projects/keep/artifacts/notes/content")).text).toBe("kept text");
-    expect((await login.get("/api/projects/keep/artifacts/shared/content")).text).toBe("same bytes");
+    expect((await login.get("/api/projects/keep/documents/notes/content")).text).toBe("kept text");
+    expect((await login.get("/api/projects/keep/documents/shared/content")).text).toBe("same bytes");
     expect((await login.get("/api/projects/gone")).status).toBe(404);
   });
 });

@@ -21,7 +21,7 @@ const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 /** Registrations nobody completed a sign-in with are dropped after this. */
 const UNUSED_CLIENT_TTL_MS = 24 * 60 * 60 * 1000;
 
-export const SCOPES = { read: "artifacts:read", write: "artifacts:write" } as const;
+export const SCOPES = { read: "documents:read", write: "documents:write" } as const;
 const AUTH_METHODS = ["none", "client_secret_post", "client_secret_basic"] as const;
 type AuthMethod = (typeof AUTH_METHODS)[number];
 
@@ -65,7 +65,7 @@ export function protectedResourceMetadata(ctx: Ctx) {
     authorization_servers: [issuer(ctx)],
     scopes_supported: [SCOPES.read, SCOPES.write],
     bearer_methods_supported: ["header"],
-    resource_name: "Artifact Compiler",
+    resource_name: "Project Documents Library",
   };
 }
 
@@ -136,7 +136,7 @@ export function registerClient(ctx: Ctx, input: RegistrationInput) {
   }
 
   const id = newId();
-  const secret = method === "none" ? null : newSecret("cacs");
+  const secret = method === "none" ? null : newSecret("pdls");
   const name = (input.client_name ?? "").trim().slice(0, 100) || "Unnamed client";
   const createdAt = now();
   run(

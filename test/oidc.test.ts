@@ -69,7 +69,7 @@ async function sso(
   const sessionCookie = opts.session?.cookie ? { cookie: opts.session.cookie } : {};
   const begin = await env.app.request(`${BASE}/api/auth/oidc/start?${opts.query ?? ""}`, { headers: sessionCookie });
   const to = new URL(begin.headers.get("location")!);
-  const flowCookie = /cac_oidc=[^;]+/.exec(begin.headers.get("set-cookie") ?? "")![0];
+  const flowCookie = /pdl_oidc=[^;]+/.exec(begin.headers.get("set-cookie") ?? "")![0];
   const claims: Record<string, unknown> = { iss: issuer, aud: "app", exp: Math.floor(Date.now() / 1000) + 300, iat: Math.floor(Date.now() / 1000), nonce: to.searchParams.get("nonce"), ...person };
   const t = opts.tamper?.(claims) ?? {};
   const code = `code-${Math.random()}`;
@@ -79,8 +79,8 @@ async function sso(
     headers: { cookie: [flowCookie, opts.session?.cookie].filter(Boolean).join("; ") },
   });
   const client = new Client(env.app);
-  const session = /cac_session=([^;]+)/.exec(back.headers.get("set-cookie") ?? "");
-  if (session) client.cookie = `cac_session=${session[1]}`;
+  const session = /pdl_session=([^;]+)/.exec(back.headers.get("set-cookie") ?? "");
+  if (session) client.cookie = `pdl_session=${session[1]}`;
   return { location: back.headers.get("location")!, client, signedIn: session !== null };
 }
 

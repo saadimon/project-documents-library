@@ -1,4 +1,4 @@
-import { ArtifactList, NoMatches } from "../components/ArtifactList";
+import { DocumentList, NoMatches } from "../components/DocumentList";
 import { Empty, PageHeader } from "../components/ui";
 import { useProjects } from "../queries";
 import { FilterBar, useFilterParams } from "./Project";
@@ -40,7 +40,7 @@ export function SearchPage() {
           </select>
         }
       />
-      <ArtifactList
+      <DocumentList
         filters={{ q: f.q, type: f.type, tags: f.tags, project: project || undefined }}
         showProject
         tagHref={f.addTagHref}
@@ -53,7 +53,7 @@ export function SearchPage() {
               }}
             />
           ) : (
-            <Empty title="No artifacts yet">Artifacts saved to any project you can see will appear here.</Empty>
+            <Empty title="No documents yet">Documents saved to any project you can see will appear here.</Empty>
           )
         }
       />

@@ -16,6 +16,11 @@ ENV NODE_ENV=production \
     PREVIEW_PORT=8081 \
     DATA_DIR=/data
 WORKDIR /app
+# Tools that read text out of uploads for search: pdftotext/pdftoppm for PDFs, Tesseract
+# for OCR of scans and images, ffmpeg to pull the audio track for transcription.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng ffmpeg \
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist

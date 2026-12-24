@@ -242,4 +242,69 @@ export const migrations: string[] = [
     UNIQUE (user_id, issuer)
   );
   `,
+
+  // 6: The library holds any kind of document, not only Claude artifacts: "artifact" becomes
+  // "document" in every table, column and index. Renaming a table rewrites the foreign keys
+  // that point at it. An FTS5 column can't be renamed, so that index is rebuilt from its rows.
+  `
+  ALTER TABLE artifacts RENAME TO documents;
+  ALTER TABLE artifact_versions RENAME TO document_versions;
+  ALTER TABLE artifact_tags RENAME TO document_tags;
+  ALTER TABLE artifact_chunks RENAME TO document_chunks;
+
+  ALTER TABLE document_versions RENAME COLUMN artifact_id TO document_id;
+  ALTER TABLE document_tags RENAME COLUMN artifact_id TO document_id;
+  ALTER TABLE document_chunks RENAME COLUMN artifact_id TO document_id;
+  ALTER TABLE embedding_state RENAME COLUMN artifact_id TO document_id;
+  ALTER TABLE share_links RENAME COLUMN artifact_id TO document_id;
+  ALTER TABLE comments RENAME COLUMN artifact_id TO document_id;
+
+  DROP INDEX artifacts_project;
+  CREATE INDEX documents_project ON documents(project_id, updated_at);
+  DROP INDEX artifact_tags_tag;
+  CREATE INDEX document_tags_tag ON document_tags(tag_id);
+  DROP INDEX share_links_artifact;
+  CREATE INDEX share_links_document ON share_links(document_id);
+  DROP INDEX comments_artifact;
+  CREATE INDEX comments_document ON comments(document_id, created_at);
+
+  CREATE VIRTUAL TABLE documents_fts USING fts5(
+    document_id UNINDEXED,
+    title,
+    description,
+    content,
+    tokenize = 'porter unicode61'
+  );
+  INSERT INTO documents_fts (document_id, title, description, content)
+    SELECT artifact_id, title, description, content FROM artifacts_fts;
+  DROP TABLE artifacts_fts;
+
+  UPDATE audit_log SET target_type = 'document' WHERE target_type = 'artifact';
+  UPDATE audit_log SET action = replace(action, 'artifact.', 'document.') WHERE action LIKE 'artifact.%';
+  UPDATE audit_log SET details = replace(details, '"artifact', '"document') WHERE details LIKE '%"artifact%';
+  `,
+
+  // 7: Text pulled out of PDFs, Office files, images (OCR) and recordings (transcripts), for
+  // search; and files uploaded ahead of the save that turns them into a version.
+  `
+  -- Keyed by content, like blobs: the same file is only ever read once, whichever versions hold it.
+  CREATE TABLE extracted_text (
+    blob_hash    TEXT PRIMARY KEY,
+    method       TEXT NOT NULL,           -- pdf | ocr | office | transcript
+    status       TEXT NOT NULL CHECK (status IN ('done', 'failed')),
+    text         TEXT NOT NULL DEFAULT '',
+    error        TEXT,
+    extracted_at TEXT NOT NULL
+  );
+
+  -- An upload belongs to the user who sent it and is consumed by their save; unclaimed ones
+  -- expire, and their blobs are then removed by storage cleanup.
+  CREATE TABLE uploads (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    blob_hash  TEXT NOT NULL,
+    size       INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  `,
 ];

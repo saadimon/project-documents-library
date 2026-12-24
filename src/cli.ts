@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * cac: command-line client for the artifact compiler's REST API.
- * Uses CAC_URL / CAC_TOKEN, else the config written by `cac login`.
+ * pdl: command-line client for the Project Documents Library REST API.
+ * Uses PDL_URL / PDL_TOKEN, else the config written by `pdl login`.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -12,25 +12,25 @@ import { pipeline } from "node:stream/promises";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { slugify } from "./lib/names.js";
 
-const HELP = `cac: save and find Claude artifacts from the command line
+const HELP = `pdl: save and find documents from the command line
 
 Usage:
-  cac login [--url URL] [--token TOKEN]   Save the server URL and an API token (token is read from stdin if omitted)
-  cac whoami                             Show who the token belongs to
-  cac projects                           List projects
-  cac search [QUERY] [--project P] [--tag T]... [--type TYPE] [--limit N]
-  cac get REF [-o FILE]                  Print or save an artifact (REF is project/slug or project/slug@v3)
-  cac save PROJECT[/SLUG] FILE [--title T] [--type TYPE] [--tag T]... [-m MESSAGE] [--description D]
+  pdl login [--url URL] [--token TOKEN]   Save the server URL and an API token (token is read from stdin if omitted)
+  pdl whoami                             Show who the token belongs to
+  pdl projects                           List projects
+  pdl search [QUERY] [--project P] [--tag T]... [--type TYPE] [--limit N]
+  pdl get REF [-o FILE]                  Print or save a document (REF is project/slug or project/slug@v3)
+  pdl save PROJECT[/SLUG] FILE [--title T] [--type TYPE] [--tag T]... [-m MESSAGE] [--description D]
                                          Without SLUG, create one named after the file; with SLUG, add a version
-  cac import PROJECT DIR [--tag T]...    Save every file under DIR (slug from its path); unchanged files are skipped
-  cac tags [--prefix P]                  List tags in use
+  pdl import PROJECT DIR [--tag T]...    Save every file under DIR (slug from its path); unchanged files are skipped
+  pdl tags [--prefix P]                  List tags in use
 
 Admin:
-  cac backup [-o FILE]                   Download a full backup (.tar.gz); a read-only admin token is enough
-  cac cleanup [--dry-run]                Delete stored files no version references (left by deleted projects)
+  pdl backup [-o FILE]                   Download a full backup (.tar.gz); a read-only admin token is enough
+  pdl cleanup [--dry-run]                Delete stored files no version references (left by deleted projects)
 
 Add --json to any command for raw JSON output.
-Environment: CAC_URL and CAC_TOKEN override the saved login.`;
+Environment: PDL_URL and PDL_TOKEN override the saved login.`;
 
 class CliError extends Error {
   constructor(
@@ -43,7 +43,7 @@ class CliError extends Error {
 
 // ---------------------------------------------------------------------- config
 
-const configFile = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "claude-artifact-compiler", "config.json");
+const configFile = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "project-documents-library", "config.json");
 
 function readConfig(): { url?: string; token?: string } {
   try {
@@ -55,9 +55,10 @@ function readConfig(): { url?: string; token?: string } {
 
 function connection() {
   const saved = readConfig();
-  const url = (process.env.CAC_URL || saved.url || "").replace(/\/+$/, "");
-  const token = process.env.CAC_TOKEN || saved.token;
-  if (!url || !token) throw new CliError("Not logged in. Run `cac login --url https://your-server` first, or set CAC_URL and CAC_TOKEN.");
+  // CAC_URL / CAC_TOKEN are the names from before the app was renamed; scripts may still set them.
+  const url = (process.env.PDL_URL || process.env.CAC_URL || saved.url || "").replace(/\/+$/, "");
+  const token = process.env.PDL_TOKEN || process.env.CAC_TOKEN || saved.token;
+  if (!url || !token) throw new CliError("Not logged in. Run `pdl login --url https://your-server` first, or set PDL_URL and PDL_TOKEN.");
   return { url, token };
 }
 
@@ -105,14 +106,32 @@ function table(rows: string[][]) {
   for (const r of rows) print(r.map((cell, i) => (i === r.length - 1 ? cell : cell.padEnd(widths[i]!))).join("  ").trimEnd());
 }
 
-/** Reads a file as UTF-8 when it is valid text, otherwise as base64. */
-function readContent(file: string) {
-  const bytes = fs.readFileSync(file);
-  try {
-    return { content: new TextDecoder("utf-8", { fatal: true }).decode(bytes), encoding: "utf8" as const };
-  } catch {
-    return { content: bytes.toString("base64"), encoding: "base64" as const };
+/** Small text files go inline in the save; anything else streams to /api/uploads first. */
+const INLINE_TEXT_BYTES = 1024 * 1024;
+
+async function fileContent(file: string): Promise<{ content: string; encoding: "utf8" } | { upload: string }> {
+  if (fs.statSync(file).size <= INLINE_TEXT_BYTES) {
+    try {
+      return { content: new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(file)), encoding: "utf8" };
+    } catch {
+      // Not text: upload it.
+    }
   }
+  const conn = connection();
+  let res: Response;
+  try {
+    res = await fetch(`${conn.url}/api/uploads`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${conn.token}`, "content-type": "application/octet-stream" },
+      body: Readable.toWeb(fs.createReadStream(file)) as ReadableStream,
+      duplex: "half",
+    } as RequestInit);
+  } catch (err) {
+    throw new CliError(`Could not upload ${file}: ${(err as Error).cause ?? (err as Error).message}`);
+  }
+  const data = (await res.json()) as { upload?: string; error?: { message?: string } };
+  if (!res.ok || !data.upload) throw new CliError(`${data.error?.message ?? res.statusText} (HTTP ${res.status})`);
+  return { upload: data.upload };
 }
 
 async function readSecret(prompt: string): Promise<string> {
@@ -141,7 +160,7 @@ function walk(dir: string): string[] {
 }
 
 interface Saved {
-  artifact: { ref: string; latestVersion: number; created: boolean; unchanged: boolean };
+  document: { ref: string; latestVersion: number; created: boolean; unchanged: boolean };
 }
 
 // -------------------------------------------------------------------- commands
@@ -177,13 +196,13 @@ const commands: Record<string, Command> = {
 
   projects: {
     async run(_a, _v, json) {
-      const { projects } = await api<{ projects: { slug: string; name: string; access: string; artifactCount: number; visibility: string }[] }>(
+      const { projects } = await api<{ projects: { slug: string; name: string; access: string; documentCount: number; visibility: string }[] }>(
         "GET",
         "/projects",
       );
       if (json) return print(JSON.stringify(projects, null, 2));
       if (!projects.length) return print("No projects yet.");
-      table([["SLUG", "ARTIFACTS", "ROLE", "VISIBILITY", "NAME"], ...projects.map((p) => [p.slug, String(p.artifactCount), p.access, p.visibility, p.name])]);
+      table([["SLUG", "DOCUMENTS", "ROLE", "VISIBILITY", "NAME"], ...projects.map((p) => [p.slug, String(p.documentCount), p.access, p.visibility, p.name])]);
     },
   },
 
@@ -208,16 +227,16 @@ const commands: Record<string, Command> = {
     options: { output: { type: "string", short: "o" } },
     async run(args, v, json) {
       const ref = args[0];
-      if (!ref) throw new CliError("Usage: cac get REF [-o FILE]", 2);
-      const { artifact } = await api<{ artifact: { project: string; slug: string; version: { version: number; filename: string | null } } }>(
+      if (!ref) throw new CliError("Usage: pdl get REF [-o FILE]", 2);
+      const { document } = await api<{ document: { project: string; slug: string; version: { version: number; filename: string | null } } }>(
         "GET",
         `/resolve?ref=${enc(ref)}`,
       );
-      if (json) return print(JSON.stringify(artifact, null, 2));
-      const data = await api<Buffer>("GET", `/projects/${enc(artifact.project)}/artifacts/${enc(artifact.slug)}/content?v=${artifact.version.version}`);
+      if (json) return print(JSON.stringify(document, null, 2));
+      const data = await api<Buffer>("GET", `/projects/${enc(document.project)}/documents/${enc(document.slug)}/content?v=${document.version.version}`);
       if (v.output) {
         fs.writeFileSync(String(v.output), data);
-        process.stderr.write(`Wrote ${ref.split("@")[0]}@v${artifact.version.version} to ${v.output} (${data.length} bytes)\n`);
+        process.stderr.write(`Wrote ${ref.split("@")[0]}@v${document.version.version} to ${v.output} (${data.length} bytes)\n`);
       } else {
         process.stdout.write(data);
       }
@@ -228,10 +247,10 @@ const commands: Record<string, Command> = {
     options: { title: { type: "string" }, type: { type: "string" }, message: { type: "string", short: "m" }, description: { type: "string" }, ...tagOption },
     async run(args, v, json) {
       const [target, file] = args;
-      if (!target || !file) throw new CliError("Usage: cac save PROJECT[/SLUG] FILE [options]", 2);
+      if (!target || !file) throw new CliError("Usage: pdl save PROJECT[/SLUG] FILE [options]", 2);
       const [project, slug] = target.split("/");
       const body = {
-        ...readContent(file),
+        ...(await fileContent(file)),
         filename: path.basename(file),
         // Same slug rule as `import`, so a file saved either way lands at the same reference.
         ...(slug ? {} : { slug: slugify(path.basename(file).replace(/\.[^./]+$/, "")) }),
@@ -242,10 +261,10 @@ const commands: Record<string, Command> = {
         ...(v.tag ? { tags: v.tag } : {}),
       };
       const saved = slug
-        ? await api<Saved>("PUT", `/projects/${enc(project!)}/artifacts/${enc(slug)}`, body)
-        : await api<Saved>("POST", `/projects/${enc(project!)}/artifacts`, body);
-      if (json) return print(JSON.stringify(saved.artifact, null, 2));
-      const a = saved.artifact;
+        ? await api<Saved>("PUT", `/projects/${enc(project!)}/documents/${enc(slug)}`, body)
+        : await api<Saved>("POST", `/projects/${enc(project!)}/documents`, body);
+      if (json) return print(JSON.stringify(saved.document, null, 2));
+      const a = saved.document;
       print(a.unchanged ? `${a.ref}@v${a.latestVersion} unchanged` : `${a.created ? "Created" : "Saved"} ${a.ref}@v${a.latestVersion}`);
     },
   },
@@ -254,15 +273,15 @@ const commands: Record<string, Command> = {
     options: tagOption,
     async run(args, v, json) {
       const [project, dir] = args;
-      if (!project || !dir) throw new CliError("Usage: cac import PROJECT DIR [--tag T]...", 2);
+      if (!project || !dir) throw new CliError("Usage: pdl import PROJECT DIR [--tag T]...", 2);
       const files = walk(dir);
       if (!files.length) throw new CliError(`No files found in ${dir}`);
       const results = [];
       for (const file of files) {
         const rel = path.relative(dir, file);
         const slug = slugify(rel.replace(/\.[^./]+$/, ""));
-        const { artifact: a } = await api<Saved>("PUT", `/projects/${enc(project)}/artifacts/${enc(slug)}`, {
-          ...readContent(file),
+        const { document: a } = await api<Saved>("PUT", `/projects/${enc(project)}/documents/${enc(slug)}`, {
+          ...(await fileContent(file)),
           filename: path.basename(file),
           title: rel,
           ...(v.tag ? { tags: v.tag } : {}),
@@ -292,7 +311,7 @@ const commands: Record<string, Command> = {
           : res.statusText;
         throw new CliError(`${e} (HTTP ${res.status})`);
       }
-      const suggested = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "artifact-compiler-backup.tar.gz";
+      const suggested = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "project-documents-backup.tar.gz";
       const out = String(v.output ?? suggested);
       // Stream to a temp name so an interrupted download never looks like a finished backup.
       const partial = `${out}.partial`;
@@ -325,7 +344,7 @@ const commands: Record<string, Command> = {
       const { tags } = await api<{ tags: { name: string; count: number }[] }>("GET", `/tags${v.prefix ? `?prefix=${enc(String(v.prefix))}` : ""}`);
       if (json) return print(JSON.stringify(tags, null, 2));
       if (!tags.length) return print("No tags yet.");
-      table([["TAG", "ARTIFACTS"], ...tags.map((t) => [t.name, String(t.count)])]);
+      table([["TAG", "DOCUMENTS"], ...tags.map((t) => [t.name, String(t.count)])]);
     },
   },
 };
@@ -334,7 +353,7 @@ async function main(argv: string[]) {
   const [name, ...rest] = argv;
   if (!name || name === "help" || name === "--help" || name === "-h") return print(HELP);
   const command = commands[name];
-  if (!command) throw new CliError(`Unknown command "${name}". Run \`cac help\`.`, 2);
+  if (!command) throw new CliError(`Unknown command "${name}". Run \`pdl help\`.`, 2);
   let parsed;
   try {
     parsed = parseArgs({ args: rest, options: { ...command.options, json: { type: "boolean" } }, allowPositionals: true });
@@ -345,6 +364,6 @@ async function main(argv: string[]) {
 }
 
 main(process.argv.slice(2)).catch((err: unknown) => {
-  process.stderr.write(`cac: ${err instanceof Error ? err.message : String(err)}\n`);
+  process.stderr.write(`pdl: ${err instanceof Error ? err.message : String(err)}\n`);
   process.exitCode = err instanceof CliError ? err.code : 1;
 });

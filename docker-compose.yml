@@ -1,10 +1,13 @@
 # docker compose up -d   then open BASE_URL (default http://localhost:8080).
 # Behind a reverse proxy, set BASE_URL and PREVIEW_URL to the public URLs; they must be
 # different origins (e.g. two subdomains). See README "Deploy".
+# Fixed project name, so volumes keep their names whatever the checkout folder is called.
+name: project-documents-library
+
 services:
   app:
     build: .
-    image: claude-artifact-compiler:latest
+    image: project-documents-library:latest
     restart: unless-stopped
     ports:
       - "${PORT:-8080}:8080"
@@ -22,7 +25,13 @@ services:
       # Semantic search: set EMBEDDINGS_URL=http://ollama:11434 and start with --profile semantic.
       EMBEDDINGS_URL: ${EMBEDDINGS_URL:-}
       EMBEDDINGS_MODEL: ${EMBEDDINGS_MODEL:-}
-      # Optional: SECRET_KEY, SESSION_TTL_DAYS, INVITE_TTL_DAYS, MAX_ARTIFACT_BYTES
+      # Transcripts of audio and video: set TRANSCRIBE_URL=http://whisper:9000/v1/audio/transcriptions
+      # and start with --profile transcribe.
+      TRANSCRIBE_URL: ${TRANSCRIBE_URL:-}
+      TRANSCRIBE_MODEL: ${TRANSCRIBE_MODEL:-}
+      # Largest upload in bytes (default 1 GiB).
+      MAX_DOCUMENT_BYTES: ${MAX_DOCUMENT_BYTES:-}
+      # Optional: SECRET_KEY, SESSION_TTL_DAYS, INVITE_TTL_DAYS
     volumes:
       - data:/data
     # Longer than the server's own 10 s drain, so shutdown finishes cleanly.
@@ -37,6 +46,21 @@ services:
     volumes:
       - ollama:/root/.ollama
 
+  # Optional speech-to-text server for transcripts; only started with --profile transcribe.
+  # Any OpenAI-compatible transcription endpoint works; this one runs on x86 and ARM.
+  # Not published on the host, so it runs without an API key.
+  whisper:
+    image: hwdsl2/whisper-server:latest
+    profiles: [transcribe]
+    restart: unless-stopped
+    environment:
+      WHISPER_API_KEY: ""
+      # tiny, base, small, medium, large-v3-turbo: bigger is more accurate and slower.
+      WHISPER_MODEL: ${WHISPER_MODEL:-base}
+    volumes:
+      - whisper:/var/lib/whisper
+
 volumes:
   data:
   ollama:
+  whisper:

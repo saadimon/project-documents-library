@@ -1,11 +1,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /**
- * A preview link grants read access to exactly one artifact version for a short time.
+ * A preview link grants read access to exactly one document version for a short time.
  * The preview server has no sessions of its own; it trusts only this signature.
  */
 export interface PreviewClaims {
-  /** artifact_versions.id */
+  /** document_versions.id */
   vid: string;
   /** Unix seconds after which the link stops working. */
   exp: number;

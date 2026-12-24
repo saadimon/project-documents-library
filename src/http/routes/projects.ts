@@ -1,28 +1,31 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { ARTIFACT_TYPE_NAMES } from "../../lib/artifact-types.js";
+import { DOCUMENT_TYPE_NAMES } from "../../lib/document-types.js";
 import { badRequest } from "../../lib/errors.js";
-import * as artifacts from "../../services/artifacts.js";
-import { searchArtifacts, type SearchFilters } from "../../services/search.js";
+import { fileResponse } from "../../lib/file-response.js";
+import { textState } from "../../services/extract.js";
+import * as documents from "../../services/documents.js";
+import { searchDocuments, type SearchFilters } from "../../services/search.js";
 import type { Ctx } from "../../services/context.js";
 import * as projects from "../../services/projects.js";
 import { actorOf, type Env } from "../env.js";
 import { body, query } from "../validate.js";
 
 const visibility = z.enum(["private", "workspace"]);
-const artifactType = z.enum(ARTIFACT_TYPE_NAMES);
+const documentType = z.enum(DOCUMENT_TYPE_NAMES);
 const tagList = z.array(z.string().max(64)).max(50);
 const sourceUrl = z.url().max(2048).nullable();
 
 const saveSchema = z.object({
   slug: z.string().optional(),
   title: z.string().max(200).optional(),
-  type: artifactType.optional(),
+  type: documentType.optional(),
   description: z.string().max(5000).optional(),
   sourceUrl: sourceUrl.optional(),
   tags: tagList.optional(),
-  content: z.string(),
+  content: z.string().optional(),
   encoding: z.enum(["utf8", "base64"]).default("utf8"),
+  upload: z.string().max(100).optional(),
   mimeType: z
     .string()
     .regex(/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i, "must be a MIME type like text/html")
@@ -31,12 +34,12 @@ const saveSchema = z.object({
   message: z.string().max(1000).optional(),
 });
 
-/** Query filters shared by artifact listing and workspace search. */
+/** Query filters shared by document listing and workspace search. */
 export const searchQuery = z.object({
   q: z.string().max(500).optional(),
   project: z.string().optional(),
   tag: z.union([z.string(), z.array(z.string())]).optional(),
-  type: artifactType.optional(),
+  type: documentType.optional(),
   author: z.string().optional(),
   updatedSince: z.iso.datetime({ offset: true }).optional(),
   updatedBefore: z.iso.datetime({ offset: true }).optional(),
@@ -63,6 +66,7 @@ const INLINE_SAFE = new Set([
   "image/jpeg",
   "image/gif",
   "image/webp",
+  "image/bmp",
 ]);
 
 function contentDisposition(kind: "inline" | "attachment", filename: string): string {
@@ -106,7 +110,7 @@ export function projectRoutes(ctx: Ctx) {
         description: z.string().max(2000).optional(),
         visibility: visibility.optional(),
         archived: z.boolean().optional(),
-        slug: z.never({ error: "Project slugs cannot be changed: artifact references depend on them" }).optional(),
+        slug: z.never({ error: "Project slugs cannot be changed: document references depend on them" }).optional(),
       }),
     );
     return c.json({ project: projects.updateProject(ctx, actorOf(c), c.req.param("project"), patch) });
@@ -144,88 +148,88 @@ export function projectRoutes(ctx: Ctx) {
     return c.body(null, 204);
   });
 
-  // ------------------------------------------------------------------- artifacts
-  app.get("/:project/artifacts", async (c) => {
+  // ------------------------------------------------------------------- documents
+  app.get("/:project/documents", async (c) => {
     const q = query(c, searchQuery.omit({ project: true }));
-    return c.json(await searchArtifacts(ctx, actorOf(c), { ...toFilters(q), project: c.req.param("project") }));
+    return c.json(await searchDocuments(ctx, actorOf(c), { ...toFilters(q), project: c.req.param("project") }));
   });
 
-  /** Create a new artifact. The slug is derived from the title unless given. */
-  app.post("/:project/artifacts", async (c) => {
+  /** Create a new document. The slug is derived from the title unless given. */
+  app.post("/:project/documents", async (c) => {
     const input = await body(c, saveSchema);
-    const saved = artifacts.saveArtifact(ctx, actorOf(c), c.req.param("project"), input, "create");
-    return c.json({ artifact: saved }, 201);
+    const saved = documents.saveDocument(ctx, actorOf(c), c.req.param("project"), input, "create");
+    return c.json({ document: saved }, 201);
   });
 
-  /** Create the artifact at this slug, or add a new version if it exists. */
-  app.put("/:project/artifacts/:artifact", async (c) => {
+  /** Create the document at this slug, or add a new version if it exists. */
+  app.put("/:project/documents/:document", async (c) => {
     const input = await body(c, saveSchema.omit({ slug: true }));
-    const saved = artifacts.saveArtifact(
+    const saved = documents.saveDocument(
       ctx,
       actorOf(c),
       c.req.param("project"),
-      { ...input, slug: c.req.param("artifact") },
+      { ...input, slug: c.req.param("document") },
       "upsert",
     );
-    return c.json({ artifact: saved }, saved.created ? 201 : 200);
+    return c.json({ document: saved }, saved.created ? 201 : 200);
   });
 
-  app.get("/:project/artifacts/:artifact", (c) =>
+  app.get("/:project/documents/:document", (c) =>
     c.json({
-      artifact: artifacts.getArtifact(ctx, actorOf(c), c.req.param("project"), c.req.param("artifact")),
+      document: documents.getDocument(ctx, actorOf(c), c.req.param("project"), c.req.param("document")),
     }),
   );
 
-  app.patch("/:project/artifacts/:artifact", async (c) => {
+  app.patch("/:project/documents/:document", async (c) => {
     const patch = await body(
       c,
       z.object({
         title: z.string().trim().min(1).max(200).optional(),
-        type: artifactType.optional(),
+        type: documentType.optional(),
         description: z.string().max(5000).optional(),
         sourceUrl: sourceUrl.optional(),
       }),
     );
     return c.json({
-      artifact: artifacts.updateArtifact(
+      document: documents.updateDocument(
         ctx,
         actorOf(c),
         c.req.param("project"),
-        c.req.param("artifact"),
+        c.req.param("document"),
         patch,
       ),
     });
   });
 
-  app.delete("/:project/artifacts/:artifact", (c) => {
-    artifacts.deleteArtifact(ctx, actorOf(c), c.req.param("project"), c.req.param("artifact"));
+  app.delete("/:project/documents/:document", (c) => {
+    documents.deleteDocument(ctx, actorOf(c), c.req.param("project"), c.req.param("document"));
     return c.body(null, 204);
   });
 
-  app.post("/:project/artifacts/:artifact/restore", (c) =>
+  app.post("/:project/documents/:document/restore", (c) =>
     c.json({
-      artifact: artifacts.restoreArtifact(ctx, actorOf(c), c.req.param("project"), c.req.param("artifact")),
+      document: documents.restoreDocument(ctx, actorOf(c), c.req.param("project"), c.req.param("document")),
     }),
   );
 
-  app.get("/:project/artifacts/:artifact/versions", (c) =>
+  app.get("/:project/documents/:document/versions", (c) =>
     c.json({
-      versions: artifacts.listVersions(ctx, actorOf(c), c.req.param("project"), c.req.param("artifact")),
+      versions: documents.listVersions(ctx, actorOf(c), c.req.param("project"), c.req.param("document")),
     }),
   );
 
   /**
-   * Raw content of the latest version, or of ?v=N. Artifacts are untrusted (HTML and SVG
+   * Raw content of the latest version, or of ?v=N. Documents are untrusted (HTML and SVG
    * can carry script), so responses are sandboxed by CSP, never MIME-sniffed, and
    * anything that could execute is served as a download, not rendered on our origin.
    */
-  app.get("/:project/artifacts/:artifact/content", (c) => {
+  app.get("/:project/documents/:document/content", (c) => {
     const q = query(c, z.object({ v: z.coerce.number().int().positive().optional() }));
-    const { data, version, artifact } = artifacts.getContent(
+    const { file, version, document } = documents.getContent(
       ctx,
       actorOf(c),
       c.req.param("project"),
-      c.req.param("artifact"),
+      c.req.param("document"),
       q.v,
     );
     const etag = `"${version.sha256}"`;
@@ -235,46 +239,56 @@ export function projectRoutes(ctx: Ctx) {
       "X-Content-Type-Options": "nosniff",
       "Content-Disposition": contentDisposition(
         INLINE_SAFE.has(version.mimeType) ? "inline" : "attachment",
-        version.filename ?? artifact.slug,
+        version.filename ?? document.slug,
       ),
-      "X-Artifact-Version": String(version.version),
+      "X-Document-Version": String(version.version),
       ETag: etag,
       "Cache-Control": q.v ? "private, max-age=31536000, immutable" : "private, no-cache",
     };
     if (c.req.header("if-none-match") === etag) return c.body(null, 304, headers);
-    return c.body(new Uint8Array(data), 200, headers);
+    return fileResponse(file, c.req.header("range"), headers);
   });
 
-  /** A short-lived signed link that renders this artifact on the preview origin. */
-  app.get("/:project/artifacts/:artifact/preview", (c) => {
+  /**
+   * The text found in a binary version (PDF text, OCR, transcript), and where extraction
+   * stands. For text formats it is the content itself, so `state` is "text".
+   */
+  app.get("/:project/documents/:document/text", (c) => {
+    const q = query(c, z.object({ v: z.coerce.number().int().positive().optional() }));
+    const { version, blobHash } = documents.getContent(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), q.v);
+    return c.json(textState(ctx, version.mimeType, blobHash));
+  });
+
+  /** A short-lived signed link that renders this document on the preview origin. */
+  app.get("/:project/documents/:document/preview", (c) => {
     const q = query(c, z.object({ v: z.coerce.number().int().positive().optional() }));
     return c.json(
-      artifacts.previewLink(ctx, actorOf(c), c.req.param("project"), c.req.param("artifact"), q.v),
+      documents.previewLink(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), q.v),
     );
   });
 
   // ------------------------------------------------------------------------ tags
-  app.put("/:project/artifacts/:artifact/tags", async (c) => {
+  app.put("/:project/documents/:document/tags", async (c) => {
     const { tags } = await body(c, z.object({ tags: tagList }));
     return c.json({
-      artifact: artifacts.setTags(ctx, actorOf(c), c.req.param("project"), c.req.param("artifact"), tags),
+      document: documents.setTags(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), tags),
     });
   });
 
-  app.post("/:project/artifacts/:artifact/tags", async (c) => {
+  app.post("/:project/documents/:document/tags", async (c) => {
     const { tags } = await body(c, z.object({ tags: tagList.min(1) }));
     return c.json({
-      artifact: artifacts.addTags(ctx, actorOf(c), c.req.param("project"), c.req.param("artifact"), tags),
+      document: documents.addTags(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), tags),
     });
   });
 
-  app.delete("/:project/artifacts/:artifact/tags/:tag", (c) =>
+  app.delete("/:project/documents/:document/tags/:tag", (c) =>
     c.json({
-      artifact: artifacts.removeTag(
+      document: documents.removeTag(
         ctx,
         actorOf(c),
         c.req.param("project"),
-        c.req.param("artifact"),
+        c.req.param("document"),
         c.req.param("tag"),
       ),
     }),

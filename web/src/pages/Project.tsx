@@ -1,15 +1,15 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
-import { api, ApiError, ARTIFACT_TYPES, paths, type ArtifactType, type Project, type ProjectRole, type Visibility } from "../api";
-import { ArtifactList, NoMatches } from "../components/ArtifactList";
-import { SaveArtifactDialog } from "../components/SaveArtifactDialog";
+import { api, ApiError, DOCUMENT_TYPES, paths, type DocumentType, type Project, type ProjectRole, type Visibility } from "../api";
+import { DocumentList, NoMatches } from "../components/DocumentList";
+import { SaveDocumentDialog } from "../components/SaveDocumentDialog";
 import { Badge, Button, ConfirmDialog, Empty, ErrorBox, Field, PageHeader, Spinner, TagChip, Tabs } from "../components/ui";
 import { pluralize, TYPE_LABELS } from "../format";
-import { invalidateArtifacts, useDirectory, useMe, useMembers, useProject } from "../queries";
+import { invalidateDocuments, useDirectory, useMe, useMembers, useProject } from "../queries";
 import { VisibilityFields } from "./Home";
 
-type Tab = "artifacts" | "members" | "settings" | "trash";
+type Tab = "documents" | "members" | "settings" | "trash";
 
 /** Keeps a text input responsive while only updating the URL after typing pauses. */
 export function useDebounced<T>(value: T, ms = 250): T {
@@ -33,7 +33,7 @@ export function FilterBar({
   q: string;
   setQ: (q: string) => void;
   type: string;
-  setType: (t: ArtifactType | "") => void;
+  setType: (t: DocumentType | "") => void;
   tags: string[];
   removeTag: (t: string) => void;
   extra?: React.ReactNode;
@@ -55,9 +55,9 @@ export function FilterBar({
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
       />
-      <select className="input filter-type" aria-label="Type" value={type} onChange={(e) => setType(e.target.value as ArtifactType | "")}>
+      <select className="input filter-type" aria-label="Type" value={type} onChange={(e) => setType(e.target.value as DocumentType | "")}>
         <option value="">All types</option>
-        {ARTIFACT_TYPES.map((t) => (
+        {DOCUMENT_TYPES.map((t) => (
           <option key={t} value={t}>
             {TYPE_LABELS[t]}
           </option>
@@ -91,7 +91,7 @@ export function useFilterParams() {
     params,
     update,
     q: params.get("q") ?? "",
-    type: (params.get("type") ?? "") as ArtifactType | "",
+    type: (params.get("type") ?? "") as DocumentType | "",
     tags: params.getAll("tag"),
     setQ: (q: string) => update((p) => (q ? p.set("q", q) : p.delete("q"))),
     setType: (t: string) => update((p) => (t ? p.set("type", t) : p.delete("type"))),
@@ -115,24 +115,24 @@ export function useFilterParams() {
   };
 }
 
-function ArtifactsTab({ project, canEdit, onNew }: { project: Project; canEdit: boolean; onNew: () => void }) {
+function DocumentsTab({ project, canEdit, onNew }: { project: Project; canEdit: boolean; onNew: () => void }) {
   const f = useFilterParams();
   const filtered = Boolean(f.q || f.type || f.tags.length);
   return (
     <>
       <FilterBar q={f.q} setQ={f.setQ} type={f.type} setType={f.setType} tags={f.tags} removeTag={f.removeTag} />
-      <ArtifactList
+      <DocumentList
         filters={{ project: project.slug, q: f.q, type: f.type, tags: f.tags }}
         tagHref={f.addTagHref}
         empty={
           filtered ? (
             <NoMatches onClear={f.clear} />
           ) : (
-            <Empty title="No artifacts in this project yet">
-              <p>Save artifacts here from Claude, or add one by pasting or uploading it.</p>
+            <Empty title="No documents in this project yet">
+              <p>Upload documents here, or save them from an AI assistant through MCP.</p>
               {canEdit && (
                 <Button variant="primary" onClick={onNew}>
-                  Add an artifact
+                  Add a document
                 </Button>
               )}
             </Empty>
@@ -146,14 +146,14 @@ function ArtifactsTab({ project, canEdit, onNew }: { project: Project; canEdit: 
 function TrashTab({ project }: { project: Project }) {
   const qc = useQueryClient();
   const restore = useMutation({
-    mutationFn: (slug: string) => api.post(`${paths.artifact(project.slug, slug)}/restore`),
-    onSuccess: () => invalidateArtifacts(qc),
+    mutationFn: (slug: string) => api.post(`${paths.document(project.slug, slug)}/restore`),
+    onSuccess: () => invalidateDocuments(qc),
   });
   return (
     <>
-      <p className="muted">Deleted artifacts keep all their versions and can be restored by any editor.</p>
+      <p className="muted">Deleted documents keep all their versions and can be restored by any editor.</p>
       <ErrorBox error={restore.error} />
-      <ArtifactList
+      <DocumentList
         filters={{ project: project.slug, deleted: true }}
         tagHref={(t) => `?tag=${encodeURIComponent(t)}`}
         empty={<Empty title="Nothing in the trash" />}
@@ -307,7 +307,7 @@ function SettingsTab({ project }: { project: Project }) {
   const del = useMutation({
     mutationFn: () => api.delete(`${paths.project(project.slug)}?confirm=${encodeURIComponent(project.slug)}`),
     onSuccess: () => {
-      invalidateArtifacts(qc);
+      invalidateDocuments(qc);
       navigate("/", { replace: true });
     },
   });
@@ -323,7 +323,7 @@ function SettingsTab({ project }: { project: Project }) {
       <form className="form card card-pad" onSubmit={submit}>
         <h2>Details</h2>
         <Field label="Name">{(id) => <input id={id} className="input" value={name} onChange={(e) => setName(e.target.value)} required />}</Field>
-        <Field label="Slug" hint="Slugs are part of every artifact reference, so they never change.">
+        <Field label="Slug" hint="Slugs are part of every document reference, so they never change.">
           {(id) => <input id={id} className="input" value={project.slug} disabled />}
         </Field>
         <Field label="Description">
@@ -353,7 +353,7 @@ function SettingsTab({ project }: { project: Project }) {
 
       <section className="card card-pad danger-zone">
         <h2>Delete project</h2>
-        <p className="muted">Permanently deletes this project, all of its artifacts and every version. This cannot be undone.</p>
+        <p className="muted">Permanently deletes this project, all of its documents and every version. This cannot be undone.</p>
         <Button variant="danger" onClick={() => setDeleting(true)}>
           Delete project
         </Button>
@@ -373,7 +373,7 @@ function SettingsTab({ project }: { project: Project }) {
         confirmDisabled={confirm !== project.slug}
       >
         <p>
-          This deletes <strong>{project.name}</strong> and {pluralize(project.artifactCount, "artifact")}. Type <code>{project.slug}</code> to confirm.
+          This deletes <strong>{project.name}</strong> and {pluralize(project.documentCount, "document")}. Type <code>{project.slug}</code> to confirm.
         </p>
         <input className="input" value={confirm} onChange={(e) => setConfirm(e.target.value)} aria-label="Project slug" autoFocus />
       </ConfirmDialog>
@@ -387,7 +387,7 @@ export function ProjectPage() {
   const { data: me } = useMe();
   const project = useProject(slug);
   const [adding, setAdding] = useState(false);
-  const tab = (params.get("tab") ?? "artifacts") as Tab;
+  const tab = (params.get("tab") ?? "documents") as Tab;
 
   if (project.isPending) return <Spinner />;
   if (project.isError) {
@@ -401,7 +401,7 @@ export function ProjectPage() {
   const canEdit = writable && (p.access === "owner" || p.access === "editor");
   const isOwner = writable && p.access === "owner";
 
-  const setTab = (t: Tab) => setParams(t === "artifacts" ? {} : { tab: t });
+  const setTab = (t: Tab) => setParams(t === "documents" ? {} : { tab: t });
 
   return (
     <div className="page">
@@ -412,7 +412,7 @@ export function ProjectPage() {
           canEdit &&
           !p.archived && (
             <Button variant="primary" onClick={() => setAdding(true)}>
-              New artifact
+              New document
             </Button>
           )
         }
@@ -421,7 +421,7 @@ export function ProjectPage() {
           <code className="ref">{p.slug}</code>
           <Badge tone={p.visibility === "workspace" ? "info" : "neutral"}>{p.visibility === "workspace" ? "Workspace" : "Private"}</Badge>
           {p.archived && <Badge tone="warn">Archived — read-only</Badge>}
-          <span className="muted">{pluralize(p.artifactCount, "artifact")}</span>
+          <span className="muted">{pluralize(p.documentCount, "document")}</span>
           <span className="muted">Your role: {p.access}</span>
         </div>
         {p.description && <p className="lede">{p.description}</p>}
@@ -432,7 +432,7 @@ export function ProjectPage() {
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: "artifacts", label: "Artifacts" },
+          { id: "documents", label: "Documents" },
           { id: "members", label: "Members" },
           { id: "trash", label: "Trash", hidden: !canEdit },
           { id: "settings", label: "Settings", hidden: !isOwner },
@@ -440,13 +440,13 @@ export function ProjectPage() {
       />
 
       <div className="tab-panel">
-        {tab === "artifacts" && <ArtifactsTab project={p} canEdit={canEdit && !p.archived} onNew={() => setAdding(true)} />}
+        {tab === "documents" && <DocumentsTab project={p} canEdit={canEdit && !p.archived} onNew={() => setAdding(true)} />}
         {tab === "members" && <MembersTab project={p} />}
         {tab === "trash" && canEdit && <TrashTab project={p} />}
         {tab === "settings" && isOwner && <SettingsTab key={p.id} project={p} />}
       </div>
 
-      <SaveArtifactDialog open={adding} onClose={() => setAdding(false)} project={p.slug} />
+      <SaveDocumentDialog open={adding} onClose={() => setAdding(false)} project={p.slug} />
     </div>
   );
 }

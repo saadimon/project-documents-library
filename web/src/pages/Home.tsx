@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { api, type Project, type Visibility } from "../api";
-import { ArtifactList } from "../components/ArtifactList";
+import { DocumentList } from "../components/DocumentList";
 import { Badge, Button, Dialog, Empty, ErrorBox, Field, PageHeader, Spinner, Time } from "../components/ui";
 import { pluralize } from "../format";
 import { useMe, useProjects } from "../queries";
@@ -68,7 +68,7 @@ function NewProjectDialog({ open, onClose }: { open: boolean; onClose: () => voi
     >
       <form id="new-project" className="form" onSubmit={submit}>
         <Field label="Name">{(id) => <input id={id} className="input" value={name} onChange={(e) => setName(e.target.value)} required autoFocus />}</Field>
-        <Field label="Slug" hint="Part of every artifact reference, like billing-revamp/pricing@v2. Made from the name if blank; it can't be changed later.">
+        <Field label="Slug" hint="Part of every document reference, like billing-revamp/pricing@v2. Made from the name if blank; it can't be changed later.">
           {(id) => <input id={id} className="input" value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} placeholder="billing-revamp" />}
         </Field>
         <Field label="Description">
@@ -93,7 +93,7 @@ function ProjectCard({ p }: { p: Project }) {
       </div>
       {p.description && <p className="project-card-desc">{p.description}</p>}
       <div className="project-card-meta">
-        <span>{pluralize(p.artifactCount, "artifact")}</span>
+        <span>{pluralize(p.documentCount, "document")}</span>
         <span>
           Updated <Time iso={p.updatedAt} />
         </span>
@@ -122,7 +122,7 @@ export function HomePage() {
           )
         }
       >
-        <p className="muted">Each project collects the artifacts Claude made for it, with every version kept.</p>
+        <p className="muted">Each project collects its documents, with every version kept.</p>
       </PageHeader>
 
       <div className="home-grid">
@@ -142,7 +142,7 @@ export function HomePage() {
             <ErrorBox error={projects.error} />
           ) : projects.data.length === 0 ? (
             <Empty title="No projects yet">
-              <p>Create a project for each piece of work, then save the artifacts Claude generates into it.</p>
+              <p>Create a project for each piece of work, then add its documents.</p>
               {canWrite && (
                 <Button variant="primary" onClick={() => setCreating(true)}>
                   Create your first project
@@ -160,12 +160,12 @@ export function HomePage() {
 
         <aside aria-labelledby="recent-heading" className="recent">
           <h2 id="recent-heading">Recently updated</h2>
-          <ArtifactList
+          <DocumentList
             filters={{ limit: 8 }}
             paged={false}
             showProject
             tagHref={(t) => `/search?tag=${encodeURIComponent(t)}`}
-            empty={<p className="muted small">Artifacts you save will show up here.</p>}
+            empty={<p className="muted small">Documents you save will show up here.</p>}
           />
         </aside>
       </div>

@@ -665,13 +665,19 @@ textarea.input {
   border-color: transparent;
 }
 .badge-type-markdown,
-.badge-type-text {
+.badge-type-text,
+.badge-type-pdf,
+.badge-type-word,
+.badge-type-spreadsheet,
+.badge-type-presentation {
   background: var(--info-soft);
   color: var(--info);
   border-color: transparent;
 }
 .badge-type-svg,
 .badge-type-image,
+.badge-type-audio,
+.badge-type-video,
 .badge-type-mermaid {
   background: var(--ok-soft);
   color: var(--ok);
@@ -751,18 +757,18 @@ textarea.input {
 .tag-input input:focus-visible {
   box-shadow: none;
 }
-.artifact-tags {
+.document-tags {
   max-width: 720px;
 }
-.artifact-tags .tag-input {
+.document-tags .tag-input {
   border-color: transparent;
   background: transparent;
   padding-left: 0;
 }
-.artifact-tags .tag-input:hover {
+.document-tags .tag-input:hover {
   border-color: var(--border);
 }
-.artifact-tags .tag-input:focus-within {
+.document-tags .tag-input:focus-within {
   background: var(--surface);
   border-color: var(--accent);
   padding-left: 8px;
@@ -863,18 +869,18 @@ textarea.input {
   margin: 6px 0 12px;
   line-height: 22px;
 }
-.recent .artifact-list {
+.recent .document-list {
   background: var(--surface);
 }
-.recent .artifact-row {
+.recent .document-row {
   padding: 12px 14px;
 }
-.recent .artifact-row-desc,
+.recent .document-row-desc,
 .recent .tag-list {
   display: none;
 }
 
-/* ------------------------------------------------------- artifact list */
+/* ------------------------------------------------------- document list */
 .filter-bar {
   display: flex;
   flex-wrap: wrap;
@@ -894,7 +900,7 @@ textarea.input {
 .filter-bar .tag-list {
   flex-basis: 100%;
 }
-.artifact-list {
+.document-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -903,38 +909,38 @@ textarea.input {
   background: var(--surface);
   overflow: hidden;
 }
-.artifact-row {
+.document-row {
   display: flex;
   gap: 16px;
   align-items: flex-start;
   padding: 14px 18px;
   border-top: 1px solid var(--border);
 }
-.artifact-row:first-child {
+.document-row:first-child {
   border-top: 0;
 }
-.artifact-row:hover {
+.document-row:hover {
   background: color-mix(in srgb, var(--surface-2) 50%, var(--surface));
 }
-.artifact-row-main {
+.document-row-main {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
 }
-.artifact-row-title {
+.document-row-title {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
-.artifact-row-title .title {
+.document-row-title .title {
   font-weight: 600;
   font-size: 14.5px;
   color: var(--text);
 }
-.artifact-row-meta {
+.document-row-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
@@ -942,7 +948,7 @@ textarea.input {
   color: var(--text-3);
   align-items: center;
 }
-.artifact-row-desc {
+.document-row-desc {
   color: var(--text-2);
   font-size: 13px;
   overflow: hidden;
@@ -1051,7 +1057,7 @@ mark {
   white-space: nowrap;
 }
 
-/* ---------------------------------------------------- artifact viewer */
+/* ---------------------------------------------------- document viewer */
 .tab-panel {
   min-height: 200px;
 }
@@ -1395,7 +1401,8 @@ mark {
   .form-row {
     grid-template-columns: 1fr;
   }
-  .brand {
+  /* Only the top bar needs the room; the sign-in card keeps the name. */
+  .topbar .brand {
     font-size: 0;
     gap: 0;
   }
@@ -1519,4 +1526,21 @@ a.btn {
 .comment-form .form-actions {
   justify-content: space-between;
   align-items: center;
+}
+
+/* ---------------------------------------------------------------- extracted text and uploads */
+.extracted-text {
+  margin: 0;
+  padding: 16px 20px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.upload-progress {
+  width: 100%;
+  height: 6px;
+  margin-top: 8px;
+  accent-color: var(--accent);
 }

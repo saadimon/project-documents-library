@@ -121,7 +121,7 @@ describe("API tokens", () => {
     const { client } = await setupAdmin(env.app);
     const full = await client.post("/api/auth/tokens", { name: "claude code" });
     expect(full.status).toBe(201);
-    expect(full.body.token).toMatch(/^cac_/);
+    expect(full.body.token).toMatch(/^pdl_/);
     const ro = await client.post("/api/auth/tokens", { name: "reader", readOnly: true });
 
     const listed = await client.get("/api/auth/tokens");
@@ -139,7 +139,7 @@ describe("API tokens", () => {
 
     expect((await client.delete(`/api/auth/tokens/${full.body.id}`)).status).toBe(204);
     expect((await bot.get("/api/projects")).status).toBe(401);
-    expect((await new Client(env.app, "cac_bogus").get("/api/projects")).status).toBe(401);
+    expect((await new Client(env.app, "pdl_bogus").get("/api/projects")).status).toBe(401);
   });
 });
 

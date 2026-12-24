@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { pipeline } from "node:stream/promises";
 import { sha256 } from "../lib/crypto.js";
+import { tooLarge } from "../lib/errors.js";
 
 /**
  * Content-addressed file store: each blob lives at blobs/<aa>/<bb>/<sha256>.
@@ -74,8 +76,60 @@ export class BlobStore {
     return hash;
   }
 
+  /**
+   * Stores a stream without holding it in memory, hashing as it writes. Over maxBytes, the
+   * partial file is removed and tooLarge thrown, so an oversized upload never lands.
+   */
+  async putStream(source: AsyncIterable<Uint8Array>, maxBytes: number): Promise<{ hash: string; size: number }> {
+    const tmp = path.join(this.root, "tmp", `upload.${randomBytes(9).toString("hex")}`);
+    const hasher = createHash("sha256");
+    let size = 0;
+    const out = fs.createWriteStream(tmp, { flags: "wx" });
+    try {
+      await pipeline(
+        source,
+        async function* (chunks: AsyncIterable<Uint8Array>) {
+          for await (const chunk of chunks) {
+            size += chunk.length;
+            if (size > maxBytes) throw tooLarge(`The file is over the ${maxBytes}-byte limit`);
+            hasher.update(chunk);
+            yield chunk;
+          }
+        },
+        out,
+      );
+      const hash = hasher.digest("hex");
+      const target = this.pathFor(hash);
+      if (fs.existsSync(target)) {
+        fs.rmSync(tmp, { force: true });
+      } else {
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.renameSync(tmp, target);
+      }
+      return { hash, size };
+    } catch (err) {
+      fs.rmSync(tmp, { force: true });
+      throw err;
+    }
+  }
+
   get(hash: string): Buffer {
     return fs.readFileSync(this.pathFor(hash));
+  }
+
+  /** The first bytes of a blob, for indexing text files that may be very large. */
+  head(hash: string, maxBytes: number): Buffer {
+    const fd = fs.openSync(this.pathFor(hash), "r");
+    try {
+      const buf = Buffer.alloc(maxBytes);
+      return buf.subarray(0, fs.readSync(fd, buf, 0, maxBytes, 0));
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+
+  size(hash: string): number {
+    return fs.statSync(this.pathFor(hash)).size;
   }
 
   has(hash: string): boolean {

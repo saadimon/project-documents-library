@@ -3,20 +3,14 @@
 export type Role = "admin" | "member";
 export type ProjectRole = "owner" | "editor" | "viewer";
 export type Visibility = "private" | "workspace";
-export type ArtifactType =
-  | "html"
-  | "react"
-  | "markdown"
-  | "svg"
-  | "mermaid"
-  | "code"
-  | "json"
-  | "csv"
-  | "text"
-  | "image"
-  | "other";
-
-export const ARTIFACT_TYPES: ArtifactType[] = [
+export const DOCUMENT_TYPES = [
+  "pdf",
+  "word",
+  "spreadsheet",
+  "presentation",
+  "image",
+  "audio",
+  "video",
   "html",
   "react",
   "markdown",
@@ -26,9 +20,9 @@ export const ARTIFACT_TYPES: ArtifactType[] = [
   "json",
   "csv",
   "text",
-  "image",
   "other",
-];
+] as const;
+export type DocumentType = (typeof DOCUMENT_TYPES)[number];
 
 export interface User {
   id: string;
@@ -73,7 +67,7 @@ export interface Project {
   archived: boolean;
   archivedAt: string | null;
   access: ProjectRole;
-  artifactCount: number;
+  documentCount: number;
 }
 
 export interface Person {
@@ -81,13 +75,13 @@ export interface Person {
   name: string;
 }
 
-export interface ArtifactSummary {
+export interface DocumentSummary {
   id: string;
   ref: string;
   project: string;
   slug: string;
   title: string;
-  type: ArtifactType;
+  type: DocumentType;
   description: string;
   tags: string[];
   latestVersion: number;
@@ -112,14 +106,14 @@ export interface Version {
   createdAt: string;
 }
 
-export interface ArtifactDetail extends Omit<ArtifactSummary, "snippet"> {
+export interface DocumentDetail extends Omit<DocumentSummary, "snippet"> {
   sourceUrl: string | null;
   previewable: boolean;
   latest: Version;
   createdAt: string;
 }
 
-export interface SavedArtifact extends ArtifactDetail {
+export interface SavedDocument extends DocumentDetail {
   created: boolean;
   unchanged: boolean;
 }
@@ -175,7 +169,7 @@ export interface ShareLink {
   lastViewedAt: string | null;
 }
 
-export interface ArtifactComment {
+export interface DocumentComment {
   id: string;
   version: number | null;
   body: string;
@@ -197,11 +191,22 @@ export interface Connection {
 
 export interface SystemReport {
   app: { version: string; node: string; sqlite: string; schemaVersion: number; uptimeSeconds: number; dataDir: string };
-  counts: { users: number; projects: number; artifacts: number; versions: number };
+  counts: { users: number; projects: number; documents: number; versions: number };
   storage: { databaseBytes: number; blobCount: number; blobBytes: number; unreferencedCount: number; unreferencedBytes: number };
   semanticSearch:
     | { enabled: false }
     | { enabled: true; model: string; server: string; indexed: number; pending: number; chunks: number; lastError: { message: string; at: string } | null };
+  textExtraction: {
+    pdf: boolean;
+    scannedPdf: boolean;
+    ocr: boolean;
+    transcription: { server: string; model: string; ffmpeg: boolean } | null;
+    done: number;
+    failed: number;
+    pending: number;
+    waiting: number;
+    lastError: { message: string; at: string } | null;
+  };
 }
 
 export interface TagCount {
@@ -210,19 +215,21 @@ export interface TagCount {
 }
 
 export interface SearchResult {
-  items: ArtifactSummary[];
+  items: DocumentSummary[];
   nextOffset: number | null;
 }
 
 export interface SaveBody {
   title?: string;
   slug?: string;
-  type?: ArtifactType;
+  type?: DocumentType;
   description?: string;
   sourceUrl?: string | null;
   tags?: string[];
-  content: string;
+  content?: string;
   encoding?: "utf8" | "base64";
+  /** From uploadFile, instead of content. */
+  upload?: string;
   mimeType?: string;
   filename?: string;
   message?: string;
@@ -285,11 +292,41 @@ const seg = encodeURIComponent;
 
 export const paths = {
   project: (p: string) => `/projects/${seg(p)}`,
-  artifact: (p: string, a: string) => `/projects/${seg(p)}/artifacts/${seg(a)}`,
-  content: (p: string, a: string, v?: number) => `/api/projects/${seg(p)}/artifacts/${seg(a)}/content${qs({ v })}`,
+  document: (p: string, a: string) => `/projects/${seg(p)}/documents/${seg(a)}`,
+  content: (p: string, a: string, v?: number) => `/api/projects/${seg(p)}/documents/${seg(a)}/content${qs({ v })}`,
 };
 
-/** Fetches raw artifact content as text. */
+/**
+ * Streams a file to POST /api/uploads, reporting progress (fetch can't, for uploads).
+ * Returns the upload id to save with.
+ */
+export function uploadFile(file: File, onProgress: (fraction: number) => void): Promise<{ upload: string; size: number }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/uploads");
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => {
+      let data: any = null;
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {}
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(data);
+      const e = data?.error;
+      reject(new ApiError(xhr.status, e?.code ?? "error", e?.message ?? `Upload failed (${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new ApiError(0, "network", "The upload was interrupted. Check your connection and try again."));
+    xhr.send(file);
+  });
+}
+
+export type TextState =
+  | { state: "text" | "none" }
+  | { state: "pending" | "unavailable"; kind: Extraction }
+  | { state: "done"; kind: Extraction; method: string; text: string; extractedAt: string }
+  | { state: "failed"; kind: Extraction; method: string; error: string };
+export type Extraction = "pdf" | "office" | "ocr" | "transcript";
+
+/** Fetches raw document content as text. */
 export async function fetchContent(p: string, a: string, v?: number): Promise<string> {
   const res = await fetch(paths.content(p, a, v), { credentials: "same-origin" });
   if (!res.ok) {

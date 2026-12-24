@@ -5,7 +5,7 @@ import { api } from "../api";
 import { normalizeTag } from "../components/TagInput";
 import { Button, ConfirmDialog, Dialog, Empty, ErrorBox, Field, PageHeader, Spinner, TagChip } from "../components/ui";
 import { pluralize } from "../format";
-import { invalidateArtifacts, useMe, useTags } from "../queries";
+import { invalidateDocuments, useMe, useTags } from "../queries";
 
 export function TagsPage() {
   const { data: me } = useMe();
@@ -20,14 +20,14 @@ export function TagsPage() {
     mutationFn: (v: { from: string; to: string }) =>
       api.patch<{ name: string; merged: boolean }>(`/tags/${encodeURIComponent(v.from)}`, { name: v.to }),
     onSuccess: () => {
-      invalidateArtifacts(qc);
+      invalidateDocuments(qc);
       setRenaming(null);
     },
   });
   const del = useMutation({
     mutationFn: (name: string) => api.delete(`/tags/${encodeURIComponent(name)}`),
     onSuccess: () => {
-      invalidateArtifacts(qc);
+      invalidateDocuments(qc);
       setDeleting(null);
     },
   });
@@ -47,7 +47,7 @@ export function TagsPage() {
       <PageHeader title="Tags">
         <p className="muted">
           Tags are shared by every project. Use <code>key:value</code> tags such as <code>status:final</code> or <code>client:acme</code> to group them.
-          Counts include only artifacts you can see.
+          Counts include only documents you can see.
         </p>
       </PageHeader>
       {tags.isPending ? (
@@ -55,7 +55,7 @@ export function TagsPage() {
       ) : tags.isError ? (
         <ErrorBox error={tags.error} />
       ) : tags.data.length === 0 ? (
-        <Empty title="No tags yet">Add tags to artifacts to group them across projects.</Empty>
+        <Empty title="No tags yet">Add tags to documents to group them across projects.</Empty>
       ) : (
         <div className="tag-groups">
           {ordered.map(([key, list]) => (
@@ -66,7 +66,7 @@ export function TagsPage() {
                   <li key={t.name}>
                     <TagChip tag={t.name} to={`/search?tag=${encodeURIComponent(t.name)}`} />
                     <Link className="muted small" to={`/search?tag=${encodeURIComponent(t.name)}`}>
-                      {pluralize(t.count, "artifact")}
+                      {pluralize(t.count, "document")}
                     </Link>
                     {isAdmin && (
                       <span className="row-actions">
@@ -112,7 +112,7 @@ export function TagsPage() {
           </>
         }
       >
-        <Field label="New name" hint={merging ? `"${target}" already exists. Artifacts tagged ${renaming} will be retagged ${target}.` : "Renames the tag on every artifact, in every project."}>
+        <Field label="New name" hint={merging ? `"${target}" already exists. Documents tagged ${renaming} will be retagged ${target}.` : "Renames the tag on every document, in every project."}>
           {(id) => <input id={id} className="input" value={newName} onChange={(e) => setNewName(e.target.value)} autoFocus />}
         </Field>
         <ErrorBox error={rename.error} />
@@ -128,7 +128,7 @@ export function TagsPage() {
         error={del.error}
       >
         <p>
-          This removes <strong>{deleting}</strong> from every artifact in every project, including ones you can't see. The artifacts themselves are kept.
+          This removes <strong>{deleting}</strong> from every document in every project, including ones you can't see. The documents themselves are kept.
         </p>
       </ConfirmDialog>
     </div>

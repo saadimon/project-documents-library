@@ -11,7 +11,7 @@ export function AuthCard({ title, intro, children }: { title: string; intro?: st
       <div className="auth-card">
         <div className="brand brand-lg">
           <span className="brand-mark" aria-hidden />
-          Artifact Compiler
+          Project Documents Library
         </div>
         <h1>{title}</h1>
         {intro && <p className="muted">{intro}</p>}

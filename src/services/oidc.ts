@@ -26,7 +26,7 @@ const FETCH_TIMEOUT_MS = 10_000;
 const METADATA_TTL_MS = 60 * 60 * 1000;
 const CLOCK_SKEW_S = 60;
 
-export const OIDC_COOKIE = "cac_oidc";
+export const OIDC_COOKIE = "pdl_oidc";
 export const oidcEnabled = (ctx: Ctx) => ctx.config.oidc !== null;
 export const redirectUri = (ctx: Ctx) => `${ctx.config.baseUrl}/api/auth/oidc/callback`;
 

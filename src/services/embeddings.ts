@@ -1,8 +1,8 @@
 /**
- * Semantic search: embeddings of artifact text from an OpenAI-compatible server
+ * Semantic search: embeddings of document text from an OpenAI-compatible server
  * (Ollama in the default setup), stored in SQLite and compared in memory.
  *
- * Indexing never blocks a request. Saving an artifact bumps its updated_at; a loop
+ * Indexing never blocks a request. Saving a document bumps its updated_at; a loop
  * in this process (startEmbeddingIndexer) notices, embeds it and stores the chunks.
  * If the embeddings server is down, the queue waits and search stays keyword-only.
  *
@@ -11,15 +11,15 @@
  */
 import { now, transaction } from "../db/index.js";
 import { all, one, run, type Param } from "../db/query.js";
-import { isTextual } from "../lib/artifact-types.js";
-import type { ArtifactRow, VersionRow } from "./artifacts.js";
+import type { DocumentRow, VersionRow } from "./documents.js";
 import type { Ctx } from "./context.js";
+import { documentText } from "./text.js";
 
 const CHUNK_CHARS = 1500;
 const CHUNK_OVERLAP = 200;
-/** Bounds the work per artifact; later text is still found by keyword search. */
+/** Bounds the work per document; later text is still found by keyword search. */
 const MAX_CHUNKS = 32;
-const BATCH_ARTIFACTS = 8;
+const BATCH_DOCUMENTS = 8;
 const REQUEST_TIMEOUT_MS = 120_000;
 
 /**
@@ -33,7 +33,7 @@ const PREFIXES: Record<string, { document: string; query: string }> = {
 
 /**
  * Cosine similarity below which a chunk is not "related" at all. Scores are model-specific:
- * without a floor, any query (even gibberish) would return the nearest artifacts. nomic-embed-text
+ * without a floor, any query (even gibberish) would return the nearest documents. nomic-embed-text
  * crowds everything into a narrow band: measured, true matches scored 0.55-0.61 and unrelated
  * pairs up to ~0.54, so its floor sits just above the noise.
  */
@@ -96,21 +96,6 @@ const fromBlob = (b: Uint8Array) => new Float32Array(b.buffer.slice(b.byteOffset
  * Splits text into overlapping windows, preferring to break at a blank line or newline.
  * Each chunk starts with the title, so a chunk deep in a file still carries its subject.
  */
-/**
- * The words a reader sees in an HTML or SVG page. Stylesheets, scripts and markup would
- * otherwise fill passages with tokens that carry no meaning and crowd out the text.
- */
-function visibleText(markup: string): string {
-  return markup
-    .replace(/<(style|script)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<\/(p|div|li|h[1-6]|tr|section|article|header|footer|br)\s*>|<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"')
-    .replace(/[ \t]+/g, " ")
-    .replace(/\s*\n\s*/g, "\n");
-}
-
 export function chunkText(title: string, description: string, content: string): string[] {
   const head = [title, description].filter(Boolean).join("\n");
   const body = content.replace(/\r\n/g, "\n").trim();
@@ -135,29 +120,28 @@ export function chunkText(title: string, description: string, content: string): 
   return chunks;
 }
 
-const PENDING_SQL = `FROM artifacts a LEFT JOIN embedding_state e ON e.artifact_id = a.id
-  WHERE a.deleted_at IS NULL AND (e.artifact_id IS NULL OR e.model != ? OR e.source != a.updated_at)`;
+const PENDING_SQL = `FROM documents a LEFT JOIN embedding_state e ON e.document_id = a.id
+  WHERE a.deleted_at IS NULL AND (e.document_id IS NULL OR e.model != ? OR e.source != a.updated_at)`;
 
-/** Embeds up to one batch of new or changed artifacts. Returns how many it indexed. */
+/** Embeds up to one batch of new or changed documents. Returns how many it indexed. */
 export async function indexPending(ctx: Ctx): Promise<number> {
   const { model } = ctx.config.embeddings!;
-  const pending = all<ArtifactRow>(ctx.db, `SELECT a.* ${PENDING_SQL} ORDER BY a.updated_at DESC LIMIT ?`, model, BATCH_ARTIFACTS);
+  const pending = all<DocumentRow>(ctx.db, `SELECT a.* ${PENDING_SQL} ORDER BY a.updated_at DESC LIMIT ?`, model, BATCH_DOCUMENTS);
   for (const a of pending) {
-    const v = one<VersionRow>(ctx.db, "SELECT * FROM artifact_versions WHERE artifact_id = ? AND version = ?", a.id, a.latest_version);
-    const raw = v && isTextual(v.mime_type) ? ctx.blobs.get(v.blob_hash).toString("utf8") : "";
-    const chunks = chunkText(a.title, a.description, a.type === "html" || a.type === "svg" ? visibleText(raw) : raw);
+    const v = one<VersionRow>(ctx.db, "SELECT * FROM document_versions WHERE document_id = ? AND version = ?", a.id, a.latest_version);
+    const chunks = chunkText(a.title, a.description, v ? documentText(ctx, a.type, v.mime_type, v.blob_hash) : "");
     const vectors = await embed(ctx, chunks, "document");
-    // The artifact may have changed while we waited; the stored source then won't
+    // The document may have changed while we waited; the stored source then won't
     // match its updated_at, and the next pass embeds it again.
     transaction(ctx.db, () => {
-      run(ctx.db, "DELETE FROM artifact_chunks WHERE artifact_id = ?", a.id);
+      run(ctx.db, "DELETE FROM document_chunks WHERE document_id = ?", a.id);
       chunks.forEach((text, i) =>
-        run(ctx.db, "INSERT INTO artifact_chunks (artifact_id, chunk, text, embedding) VALUES (?, ?, ?, ?)", a.id, i, text, toBlob(vectors[i]!)),
+        run(ctx.db, "INSERT INTO document_chunks (document_id, chunk, text, embedding) VALUES (?, ?, ?, ?)", a.id, i, text, toBlob(vectors[i]!)),
       );
       run(
         ctx.db,
-        `INSERT INTO embedding_state (artifact_id, model, source, embedded_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT (artifact_id) DO UPDATE SET model = excluded.model, source = excluded.source, embedded_at = excluded.embedded_at`,
+        `INSERT INTO embedding_state (document_id, model, source, embedded_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (document_id) DO UPDATE SET model = excluded.model, source = excluded.source, embedded_at = excluded.embedded_at`,
         a.id,
         model,
         a.updated_at,
@@ -179,9 +163,9 @@ export function embeddingStatus(ctx: Ctx) {
     enabled: true as const,
     model,
     server: new URL(url).host,
-    indexed: count("SELECT COUNT(*) AS n FROM embedding_state e JOIN artifacts a ON a.id = e.artifact_id WHERE a.deleted_at IS NULL AND e.model = ?", model),
+    indexed: count("SELECT COUNT(*) AS n FROM embedding_state e JOIN documents a ON a.id = e.document_id WHERE a.deleted_at IS NULL AND e.model = ?", model),
     pending: count(`SELECT COUNT(*) AS n ${PENDING_SQL}`, model),
-    chunks: count("SELECT COUNT(*) AS n FROM artifact_chunks c JOIN embedding_state e ON e.artifact_id = c.artifact_id WHERE e.model = ?", model),
+    chunks: count("SELECT COUNT(*) AS n FROM document_chunks c JOIN embedding_state e ON e.document_id = c.document_id WHERE e.model = ?", model),
     lastError,
   };
 }
@@ -218,23 +202,23 @@ export function startEmbeddingIndexer(ctx: Ctx): () => void {
 }
 
 export interface VectorHit {
-  artifactId: string;
+  documentId: string;
   score: number;
   text: string;
 }
 
 /**
- * The best-matching chunk per artifact, among artifacts the caller's filters allow.
+ * The best-matching chunk per document, among documents the caller's filters allow.
  * `where`/`params` are the visibility and filter conditions from search.ts, over a and p.
  */
 export function vectorSearch(ctx: Ctx, query: Float32Array, where: string[], params: Param[], minScore: number, limit: number): VectorHit[] {
   const { model } = ctx.config.embeddings!;
-  const rows = all<{ artifact_id: string; text: string; embedding: Uint8Array }>(
+  const rows = all<{ document_id: string; text: string; embedding: Uint8Array }>(
     ctx.db,
-    `SELECT c.artifact_id, c.text, c.embedding
-     FROM artifact_chunks c
-     JOIN embedding_state e ON e.artifact_id = c.artifact_id AND e.model = ?
-     JOIN artifacts a ON a.id = c.artifact_id
+    `SELECT c.document_id, c.text, c.embedding
+     FROM document_chunks c
+     JOIN embedding_state e ON e.document_id = c.document_id AND e.model = ?
+     JOIN documents a ON a.id = c.document_id
      JOIN projects p ON p.id = a.project_id
      WHERE ${where.join(" AND ")}`,
     model,
@@ -246,8 +230,8 @@ export function vectorSearch(ctx: Ctx, query: Float32Array, where: string[], par
     if (v.length !== query.length) continue;
     let score = 0;
     for (let i = 0; i < v.length; i++) score += v[i]! * query[i]!;
-    const prev = best.get(r.artifact_id);
-    if (score >= minScore && (!prev || score > prev.score)) best.set(r.artifact_id, { artifactId: r.artifact_id, score, text: r.text });
+    const prev = best.get(r.document_id);
+    if (score >= minScore && (!prev || score > prev.score)) best.set(r.document_id, { documentId: r.document_id, score, text: r.text });
   }
   return [...best.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }

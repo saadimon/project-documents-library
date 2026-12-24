@@ -72,7 +72,7 @@ export function TagInput({
           .slice(0, 12)
           .map((s) => (
             <option key={s.name} value={s.name}>
-              {`${s.count} artifact${s.count === 1 ? "" : "s"}`}
+              {`${s.count} document${s.count === 1 ? "" : "s"}`}
             </option>
           ))}
       </datalist>

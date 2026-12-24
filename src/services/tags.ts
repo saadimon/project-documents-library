@@ -16,57 +16,57 @@ function tagId(ctx: Ctx, name: string): string {
   return id;
 }
 
-export function tagsOf(ctx: Ctx, artifactId: string): string[] {
+export function tagsOf(ctx: Ctx, documentId: string): string[] {
   return all<{ name: string }>(
     ctx.db,
-    `SELECT t.name FROM artifact_tags at JOIN tags t ON t.id = at.tag_id
-     WHERE at.artifact_id = ? ORDER BY t.name`,
-    artifactId,
+    `SELECT t.name FROM document_tags at JOIN tags t ON t.id = at.tag_id
+     WHERE at.document_id = ? ORDER BY t.name`,
+    documentId,
   ).map((r) => r.name);
 }
 
-/** Adds tags to an artifact. Callers must already have checked edit access. */
-export function addTagsTo(ctx: Ctx, artifactId: string, raw: string[]): void {
+/** Adds tags to a document. Callers must already have checked edit access. */
+export function addTagsTo(ctx: Ctx, documentId: string, raw: string[]): void {
   transaction(ctx.db, () => {
     for (const name of normalizeTags(raw)) {
       run(
         ctx.db,
-        "INSERT OR IGNORE INTO artifact_tags (artifact_id, tag_id) VALUES (?, ?)",
-        artifactId,
+        "INSERT OR IGNORE INTO document_tags (document_id, tag_id) VALUES (?, ?)",
+        documentId,
         tagId(ctx, name),
       );
     }
   });
 }
 
-/** Replaces an artifact's tags. Callers must already have checked edit access. */
-export function setTagsOf(ctx: Ctx, artifactId: string, raw: string[]): void {
+/** Replaces a document's tags. Callers must already have checked edit access. */
+export function setTagsOf(ctx: Ctx, documentId: string, raw: string[]): void {
   const names = normalizeTags(raw);
   transaction(ctx.db, () => {
-    run(ctx.db, "DELETE FROM artifact_tags WHERE artifact_id = ?", artifactId);
-    addTagsTo(ctx, artifactId, names);
+    run(ctx.db, "DELETE FROM document_tags WHERE document_id = ?", documentId);
+    addTagsTo(ctx, documentId, names);
   });
 }
 
-export function removeTagFrom(ctx: Ctx, artifactId: string, raw: string): boolean {
+export function removeTagFrom(ctx: Ctx, documentId: string, raw: string): boolean {
   const { changes } = run(
     ctx.db,
-    `DELETE FROM artifact_tags WHERE artifact_id = ?
+    `DELETE FROM document_tags WHERE document_id = ?
        AND tag_id = (SELECT id FROM tags WHERE name = ?)`,
-    artifactId,
+    documentId,
     normalizeTag(raw),
   );
   return changes > 0;
 }
 
-/** Tags in use on artifacts the actor can see, with how many such artifacts carry each. */
+/** Tags in use on documents the actor can see, with how many such documents carry each. */
 export function listTags(ctx: Ctx, actor: Actor, opts: { prefix?: string | undefined } = {}) {
   return all<{ name: string; count: number }>(
     ctx.db,
     `SELECT t.name, COUNT(*) AS count
      FROM tags t
-     JOIN artifact_tags at ON at.tag_id = t.id
-     JOIN artifacts a ON a.id = at.artifact_id AND a.deleted_at IS NULL
+     JOIN document_tags at ON at.tag_id = t.id
+     JOIN documents a ON a.id = at.document_id AND a.deleted_at IS NULL
      JOIN projects p ON p.id = a.project_id
      WHERE ${VISIBLE_SQL} AND (? IS NULL OR t.name LIKE ? ESCAPE '\\')
      GROUP BY t.id ORDER BY count DESC, t.name`,
@@ -90,8 +90,8 @@ export function renameTag(ctx: Ctx, actor: Actor, from: string, to: string) {
     if (target) {
       run(
         ctx.db,
-        `INSERT OR IGNORE INTO artifact_tags (artifact_id, tag_id)
-         SELECT artifact_id, ? FROM artifact_tags WHERE tag_id = ?`,
+        `INSERT OR IGNORE INTO document_tags (document_id, tag_id)
+         SELECT document_id, ? FROM document_tags WHERE tag_id = ?`,
         target.id,
         source.id,
       );

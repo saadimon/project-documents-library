@@ -32,7 +32,7 @@ describe("config", () => {
   });
 
   it("generates and then reuses a persisted secret", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cac-secret-"));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pdl-secret-"));
     const prev = process.env.SECRET_KEY;
     delete process.env.SECRET_KEY;
     try {
@@ -60,7 +60,7 @@ describe("preview server", () => {
   afterEach(() => env.cleanup());
 
   async function open(slug: string, v?: number) {
-    const link = await admin.get(`/api/projects/p/artifacts/${slug}/preview${v ? `?v=${v}` : ""}`);
+    const link = await admin.get(`/api/projects/p/documents/${slug}/preview${v ? `?v=${v}` : ""}`);
     expect(link.status).toBe(200);
     expect(link.body.url).toMatch(/^http:\/\/localhost:8081\/v\//);
     const res = await env.preview.request(link.body.url);
@@ -68,9 +68,9 @@ describe("preview server", () => {
   }
 
   it("renders HTML sandboxed, embeddable only by the app", async () => {
-    await admin.put("/api/projects/p/artifacts/page", { content: "<h1>One</h1><script>x()</script>", type: "html" });
-    await admin.put("/api/projects/p/artifacts/page", { content: "<h1>Two</h1>" });
-    expect((await admin.get("/api/projects/p/artifacts/page")).body.artifact.previewable).toBe(true);
+    await admin.put("/api/projects/p/documents/page", { content: "<h1>One</h1><script>x()</script>", type: "html" });
+    await admin.put("/api/projects/p/documents/page", { content: "<h1>Two</h1>" });
+    expect((await admin.get("/api/projects/p/documents/page")).body.document.previewable).toBe(true);
 
     const { res, html, link } = await open("page", 1);
     expect(res.status).toBe(200);
@@ -84,7 +84,7 @@ describe("preview server", () => {
   });
 
   it("renders markdown on the server with scripts forbidden", async () => {
-    await admin.put("/api/projects/p/artifacts/notes", { content: "# Title\n\n<script>bad()</script>", filename: "n.md" });
+    await admin.put("/api/projects/p/documents/notes", { content: "# Title\n\n<script>bad()</script>", filename: "n.md" });
     const { res, html } = await open("notes");
     expect(html).toContain("<h1>Title</h1>");
     expect(res.headers.get("content-security-policy")).toMatch(/^sandbox; default-src 'none'/);
@@ -92,41 +92,41 @@ describe("preview server", () => {
 
   it("wraps React source safely for in-page transpiling", async () => {
     const source = "export default () => <div>{'</script><script>alert(1)</script>'}</div>;";
-    await admin.put("/api/projects/p/artifacts/widget", { content: source, type: "react" });
+    await admin.put("/api/projects/p/documents/widget", { content: source, type: "react" });
     const { html } = await open("widget");
     expect(html).toContain('<script type="importmap">');
     // The source is embedded as JSON with every "<" escaped, so it cannot close the script tag.
     expect(html).not.toContain("</script><script>alert(1)");
-    const json = /<script id="artifact-source" type="application\/json">(.*?)<\/script>/s.exec(html)![1]!;
+    const json = /<script id="document-source" type="application\/json">(.*?)<\/script>/s.exec(html)![1]!;
     expect(JSON.parse(json)).toBe(source);
   });
 
   it("shows SVG as an image and escapes mermaid source", async () => {
-    await admin.put("/api/projects/p/artifacts/logo", { content: "<svg xmlns='http://www.w3.org/2000/svg'/>", type: "svg" });
+    await admin.put("/api/projects/p/documents/logo", { content: "<svg xmlns='http://www.w3.org/2000/svg'/>", type: "svg" });
     const svg = await open("logo");
     expect(svg.html).toContain('<img src="data:image/svg+xml;base64,');
     expect(svg.res.headers.get("content-security-policy")).not.toContain("allow-scripts");
 
-    await admin.put("/api/projects/p/artifacts/flow", { content: "graph TD; A-->B</pre><b>", type: "mermaid" });
+    await admin.put("/api/projects/p/documents/flow", { content: "graph TD; A-->B</pre><b>", type: "mermaid" });
     expect((await open("flow")).html).toContain("A--&gt;B&lt;/pre&gt;&lt;b&gt;");
   });
 
-  it("refuses non-previewable types, invalid links and deleted artifacts", async () => {
-    await admin.put("/api/projects/p/artifacts/data", { content: "{}", type: "json" });
-    expect((await admin.get("/api/projects/p/artifacts/data/preview")).status).toBe(400);
+  it("refuses non-previewable types, invalid links and deleted documents", async () => {
+    await admin.put("/api/projects/p/documents/data", { content: "{}", type: "json" });
+    expect((await admin.get("/api/projects/p/documents/data/preview")).status).toBe(400);
 
     expect((await env.preview.request("http://localhost:8081/v/garbage")).status).toBe(410);
 
-    await admin.put("/api/projects/p/artifacts/gone", { content: "<p>x</p>", type: "html" });
-    const link = (await admin.get("/api/projects/p/artifacts/gone/preview")).body.url;
-    await admin.delete("/api/projects/p/artifacts/gone");
+    await admin.put("/api/projects/p/documents/gone", { content: "<p>x</p>", type: "html" });
+    const link = (await admin.get("/api/projects/p/documents/gone/preview")).body.url;
+    await admin.delete("/api/projects/p/documents/gone");
     expect((await env.preview.request(link)).status).toBe(404);
   });
 
-  it("only issues links to people who can see the artifact", async () => {
-    await admin.put("/api/projects/p/artifacts/page", { content: "<p>x</p>", type: "html" });
+  it("only issues links to people who can see the document", async () => {
+    await admin.put("/api/projects/p/documents/page", { content: "<p>x</p>", type: "html" });
     const { client: bob } = await addUser(env.app, admin, "bob@example.com");
-    expect((await bob.get("/api/projects/p/artifacts/page/preview")).status).toBe(404);
+    expect((await bob.get("/api/projects/p/documents/page/preview")).status).toBe(404);
   });
 
   it("allows only the preview origin to be framed by the app", async () => {
@@ -140,7 +140,7 @@ describe("web UI serving", () => {
   let webDir: string;
 
   beforeEach(() => {
-    webDir = fs.mkdtempSync(path.join(os.tmpdir(), "cac-web-"));
+    webDir = fs.mkdtempSync(path.join(os.tmpdir(), "pdl-web-"));
     fs.mkdirSync(path.join(webDir, "assets"));
     fs.writeFileSync(path.join(webDir, "index.html"), "<!doctype html><div id=root></div>");
     fs.writeFileSync(path.join(webDir, "assets", "app-abc123.js"), "console.log(1)");
@@ -156,7 +156,7 @@ describe("web UI serving", () => {
     expect(asset.status).toBe(200);
     expect(asset.headers.get("cache-control")).toContain("immutable");
 
-    for (const route of ["/", "/p/billing/a/pricing", "/settings"]) {
+    for (const route of ["/", "/p/billing/d/pricing", "/settings"]) {
       const res = await env.app.request(`http://localhost:8080${route}`);
       expect(res.status).toBe(200);
       expect(await res.text()).toContain('id=root');

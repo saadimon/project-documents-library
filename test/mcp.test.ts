@@ -39,9 +39,9 @@ const data = (r: any) => JSON.parse(r.result.content[0].text);
 describe("MCP endpoint", () => {
   it("requires a valid token and rejects foreign origins", async () => {
     expect((await rpc("ping", {}, { token: null })).status).toBe(401);
-    expect((await rpc("ping", {}, { token: "cac_nope" })).status).toBe(401);
+    expect((await rpc("ping", {}, { token: "pdl_nope" })).status).toBe(401);
     // A browser session cookie is not enough: MCP accepts only bearer tokens.
-    expect((await rpc("ping", {}, { token: null, headers: { cookie: "cac_session=x" } })).status).toBe(401);
+    expect((await rpc("ping", {}, { token: null, headers: { cookie: "pdl_session=x" } })).status).toBe(401);
     expect((await rpc("ping", {}, { headers: { origin: "https://evil.example" } })).status).toBe(403);
   });
 
@@ -61,42 +61,42 @@ describe("MCP endpoint", () => {
 
     const list = await rpc("tools/list");
     const names = list.body.result.tools.map((t: any) => t.name);
-    expect(names).toEqual(["list_projects", "create_project", "save_artifact", "search_artifacts", "get_artifact", "tag_artifact", "comment_on_artifact", "list_tags"]);
-    const save = list.body.result.tools.find((t: any) => t.name === "save_artifact");
+    expect(names).toEqual(["list_projects", "create_project", "save_document", "search_documents", "get_document", "tag_document", "comment_on_document", "list_tags"]);
+    const save = list.body.result.tools.find((t: any) => t.name === "save_document");
     expect(save.inputSchema).toMatchObject({ type: "object", required: ["project", "content"] });
   });
 
-  it("saves, versions, finds, reads and tags artifacts", async () => {
+  it("saves, versions, finds, reads and tags documents", async () => {
     expect(data(await call("create_project", { name: "Billing", slug: "billing" })).slug).toBe("billing");
 
-    const v1 = data(await call("save_artifact", { project: "billing", title: "Pricing page", type: "html", content: "<h1>Plans</h1>", tags: ["status:draft"] }));
+    const v1 = data(await call("save_document", { project: "billing", title: "Pricing page", type: "html", content: "<h1>Plans</h1>", tags: ["status:draft"] }));
     expect(v1).toMatchObject({ ref: "billing/pricing-page", version: 1, created: true });
-    const v2 = data(await call("save_artifact", { project: "billing", slug: "pricing-page", content: "<h1>Plans and pricing</h1>", message: "retitle" }));
+    const v2 = data(await call("save_document", { project: "billing", slug: "pricing-page", content: "<h1>Plans and pricing</h1>", message: "retitle" }));
     expect(v2).toMatchObject({ version: 2, created: false, pinnedRef: "billing/pricing-page@v2" });
 
-    const found = data(await call("search_artifacts", { query: "pricing" }));
+    const found = data(await call("search_documents", { query: "pricing" }));
     expect(found.results[0]).toMatchObject({ ref: "billing/pricing-page", latestVersion: 2 });
 
-    const old = data(await call("get_artifact", { ref: "billing/pricing-page@v1" }));
+    const old = data(await call("get_document", { ref: "billing/pricing-page@v1" }));
     expect(old).toMatchObject({ version: 1, latestVersion: 2, content: "<h1>Plans</h1>" });
 
-    const tagged = data(await call("tag_artifact", { ref: "billing/pricing-page", add: ["status:final"], remove: ["status:draft"] }));
+    const tagged = data(await call("tag_document", { ref: "billing/pricing-page", add: ["status:final"], remove: ["status:draft"] }));
     expect(tagged.tags).toEqual(["status:final"]);
   });
 
   it("reports failures as tool errors the model can act on", async () => {
     await call("create_project", { name: "Billing", slug: "billing" });
 
-    const readOnly = await call("save_artifact", { project: "billing", title: "X", content: "x" }, readOnlyToken);
+    const readOnly = await call("save_document", { project: "billing", title: "X", content: "x" }, readOnlyToken);
     expect(readOnly.result).toMatchObject({ isError: true });
     expect(readOnly.result.content[0].text).toMatch(/read-only/);
 
-    const invalid = await call("save_artifact", { project: "billing" });
+    const invalid = await call("save_document", { project: "billing" });
     expect(invalid.result.isError).toBe(true);
     expect(invalid.result.content[0].text).toMatch(/content/);
 
-    const missing = await call("get_artifact", { ref: "billing/nope" });
-    expect(missing.result.content[0].text).toBe("Artifact not found");
+    const missing = await call("get_document", { ref: "billing/nope" });
+    expect(missing.result.content[0].text).toBe("Document not found");
 
     expect((await rpc("tools/call", { name: "nope", arguments: {} })).body.error.code).toBe(-32602);
     expect((await rpc("resources/list")).body.error.code).toBe(-32601);

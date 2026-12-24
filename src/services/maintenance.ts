@@ -3,11 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Readable } from "node:stream";
-import { all, one } from "../db/query.js";
+import { DB_FILE } from "../db/index.js";
+import { all, one, run } from "../db/query.js";
 import { conflict } from "../lib/errors.js";
 import { tarGz, type TarEntry } from "../lib/tar.js";
 import { audit } from "./audit.js";
 import { embeddingStatus } from "./embeddings.js";
+import { extractionStatus } from "./extract.js";
+import { pendingUploadHashes } from "./uploads.js";
 import type { Actor, Ctx } from "./context.js";
 import { requireAdmin, requireWritable } from "./users.js";
 
@@ -24,8 +27,15 @@ const STALE_TMP_MS = 60 * 60 * 1000;
  */
 let backupsRunning = 0;
 
-function referencedHashes(db: DatabaseSync): Set<string> {
-  return new Set(all<{ blob_hash: string }>(db, "SELECT DISTINCT blob_hash FROM artifact_versions").map((r) => r.blob_hash));
+function versionHashes(db: DatabaseSync): Set<string> {
+  return new Set(all<{ blob_hash: string }>(db, "SELECT DISTINCT blob_hash FROM document_versions").map((r) => r.blob_hash));
+}
+
+/** Blobs a version points at, plus those of uploads still waiting for their save. */
+function referencedHashes(ctx: Ctx): Set<string> {
+  const hashes = versionHashes(ctx.db);
+  for (const h of pendingUploadHashes(ctx)) hashes.add(h);
+  return hashes;
 }
 
 function fileSize(file: string): number {
@@ -36,9 +46,9 @@ function fileSize(file: string): number {
   }
 }
 
-/** Blobs no version points at: left behind when a project is deleted. */
+/** Blobs no version points at: left behind when a project is deleted, or by an upload never saved. */
 function unreferencedBlobs(ctx: Ctx) {
-  const referenced = referencedHashes(ctx.db);
+  const referenced = referencedHashes(ctx);
   let count = 0;
   let bytes = 0;
   const orphans: { hash: string; size: number }[] = [];
@@ -53,7 +63,7 @@ function unreferencedBlobs(ctx: Ctx) {
 /** Versions, counts and disk use, for the admin System screen. */
 export function systemReport(ctx: Ctx, actor: Actor) {
   requireAdmin(actor);
-  const dbFile = path.join(ctx.config.dataDir, "compiler.db");
+  const dbFile = path.join(ctx.config.dataDir, DB_FILE);
   const blobs = unreferencedBlobs(ctx);
   const count = (table: string) => one<{ n: number }>(ctx.db, `SELECT COUNT(*) AS n FROM ${table}`)!.n;
   return {
@@ -68,10 +78,11 @@ export function systemReport(ctx: Ctx, actor: Actor) {
     counts: {
       users: count("users"),
       projects: count("projects"),
-      artifacts: count("artifacts"),
-      versions: count("artifact_versions"),
+      documents: count("documents"),
+      versions: count("document_versions"),
     },
     semanticSearch: embeddingStatus(ctx),
+    textExtraction: extractionStatus(ctx),
     storage: {
       databaseBytes: fileSize(dbFile) + fileSize(`${dbFile}-wal`),
       blobCount: blobs.count,
@@ -90,13 +101,16 @@ export function cleanupStorage(ctx: Ctx, actor: Actor, opts: { dryRun: boolean }
   requireAdmin(actor);
   requireWritable(actor);
   if (backupsRunning > 0 && !opts.dryRun) throw conflict("A backup is running; try again when it finishes");
-  // Saves write their blob and its version row in one synchronous call, so no
-  // blob can be caught between the two while this runs.
+  // Saves write their blob and its version row in one synchronous call, and uploads record
+  // their row as soon as the file lands (no await between), so no blob is caught between.
   const { orphans } = unreferencedBlobs(ctx);
   const bytes = orphans.reduce((n, b) => n + b.size, 0);
   let tmpFiles = 0;
   if (!opts.dryRun) {
-    for (const b of orphans) ctx.blobs.delete(b.hash);
+    for (const b of orphans) {
+      ctx.blobs.delete(b.hash);
+      run(ctx.db, "DELETE FROM extracted_text WHERE blob_hash = ?", b.hash);
+    }
     tmpFiles = ctx.blobs.sweepTmp(STALE_TMP_MS);
     audit(ctx, actor, "storage.cleanup", "system", null, { blobs: orphans.length, bytes, tmpFiles });
   }
@@ -110,15 +124,15 @@ export function cleanupStorage(ctx: Ctx, actor: Actor, opts: { dryRun: boolean }
  */
 export function createBackup(ctx: Ctx, actor: Actor): { filename: string; stream: Readable } {
   requireAdmin(actor);
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "cac-backup-"));
-  const snapshotFile = path.join(tmpDir, "compiler.db");
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "pdl-backup-"));
+  const snapshotFile = path.join(tmpDir, DB_FILE);
   let hashes: string[];
   let manifest: Record<string, unknown>;
   try {
     ctx.db.prepare("VACUUM INTO ?").run(snapshotFile);
     const snapshot = new DatabaseSync(snapshotFile, { readOnly: true });
     try {
-      hashes = [...referencedHashes(snapshot)].sort();
+      hashes = [...versionHashes(snapshot)].sort();
       manifest = {
         format: 1,
         appVersion: APP_VERSION,
@@ -137,7 +151,7 @@ export function createBackup(ctx: Ctx, actor: Actor): { filename: string; stream
   const secretFile = path.join(ctx.config.dataDir, "secret.key");
   function* entries(): Generator<TarEntry> {
     yield { name: "backup.json", data: Buffer.from(JSON.stringify(manifest, null, 2) + "\n") };
-    yield { name: "compiler.db", file: snapshotFile, mode: 0o600 };
+    yield { name: DB_FILE, file: snapshotFile, mode: 0o600 };
     if (fs.existsSync(secretFile)) yield { name: "secret.key", file: secretFile, mode: 0o600 };
     for (const hash of hashes) {
       const file = ctx.blobs.pathFor(hash);
@@ -160,5 +174,5 @@ export function createBackup(ctx: Ctx, actor: Actor): { filename: string; stream
 
   audit(ctx, actor, "backup.create", "system", null, { blobs: hashes.length });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  return { filename: `artifact-compiler-backup-${stamp}.tar.gz`, stream };
+  return { filename: `project-documents-backup-${stamp}.tar.gz`, stream };
 }

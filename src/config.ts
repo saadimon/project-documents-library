@@ -8,7 +8,7 @@ export interface Config {
   host: string;
   /** Public URL the app is reached at; used for cookie security and Origin checks. */
   baseUrl: string;
-  /** Port of the preview server, which renders untrusted artifacts on a separate origin. */
+  /** Port of the preview server, which renders untrusted documents on a separate origin. */
   previewPort: number;
   /** Public URL of the preview server. Must be a different origin from baseUrl. */
   previewUrl: string;
@@ -19,7 +19,8 @@ export interface Config {
   secretKey: string;
   sessionTtlDays: number;
   inviteTtlDays: number;
-  maxArtifactBytes: number;
+  /** Largest file accepted, through streamed uploads. Inline JSON content has a lower cap (INLINE_MAX_BYTES). */
+  maxDocumentBytes: number;
   /** Behind a reverse proxy: take the client address from X-Forwarded-For. */
   trustProxy: boolean;
   /**
@@ -27,6 +28,11 @@ export interface Config {
    * LocalAI, TEI) and the model to use. null leaves search keyword-only.
    */
   embeddings: { url: string; model: string } | null;
+  /**
+   * Transcripts of audio and video, for search: an endpoint taking OpenAI-style multipart
+   * transcription requests (whisper.cpp server, Speaches, LocalAI, OpenAI). null: no transcripts.
+   */
+  transcription: { url: string; model: string } | null;
   /**
    * Single sign-on through an OpenID Connect provider (Authentik, Authelia, Keycloak,
    * Pocket ID, Google…), registered as a confidential client. null: passwords only.
@@ -110,10 +116,13 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     host: str("HOST") ?? "0.0.0.0",
     sessionTtlDays: int("SESSION_TTL_DAYS", 30),
     inviteTtlDays: int("INVITE_TTL_DAYS", 7),
-    maxArtifactBytes: int("MAX_ARTIFACT_BYTES", 10 * 1024 * 1024),
+    maxDocumentBytes: int("MAX_DOCUMENT_BYTES", 1024 * 1024 * 1024),
     trustProxy: ["1", "true"].includes((str("TRUST_PROXY") ?? "").toLowerCase()),
     embeddings: str("EMBEDDINGS_URL")
       ? { url: url("EMBEDDINGS_URL", str("EMBEDDINGS_URL")!), model: str("EMBEDDINGS_MODEL") ?? "nomic-embed-text" }
+      : null,
+    transcription: str("TRANSCRIBE_URL")
+      ? { url: url("TRANSCRIBE_URL", str("TRANSCRIBE_URL")!), model: str("TRANSCRIBE_MODEL") ?? "whisper-1" }
       : null,
     oidc: oidcConfig(),
     webDir: path.resolve(str("WEB_DIR") ?? path.join(here, "web")),

@@ -16,7 +16,7 @@ export function newId(): string {
   return randomUUID();
 }
 
-/** A random secret token with a recognizable prefix, e.g. "cac_..." for API tokens. */
+/** A random secret token with a recognizable prefix, e.g. "pdl_..." for API tokens. */
 export function newSecret(prefix: string): string {
   return `${prefix}_${randomBytes(32).toString("base64url")}`;
 }

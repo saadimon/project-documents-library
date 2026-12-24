@@ -72,7 +72,7 @@ function UsersTab() {
           </tbody>
         </table>
       </div>
-      <p className="muted small">Disabling someone signs them out and stops their API tokens. Their artifacts stay.</p>
+      <p className="muted small">Disabling someone signs them out and stops their API tokens. Their documents stay.</p>
     </>
   );
 }
@@ -238,7 +238,8 @@ function SystemTab() {
   });
   if (system.isPending) return <Spinner />;
   if (system.isError) return <ErrorBox error={system.error} />;
-  const { app, counts, storage, semanticSearch: semantic } = system.data;
+  const { app, counts, storage, semanticSearch: semantic, textExtraction: text } = system.data;
+  const yes = (ok: boolean, what: string) => (ok ? <Badge tone="ok">On</Badge> : <span className="muted small">{what}</span>);
   return (
     <div className="stack settings-stack">
       <section className="card card-pad">
@@ -269,9 +270,9 @@ function SystemTab() {
             </dd>
           </div>
           <div>
-            <dt>Artifacts</dt>
+            <dt>Documents</dt>
             <dd>
-              {counts.artifacts} <span className="muted small">with {pluralize(counts.versions, "version")}</span>
+              {counts.documents} <span className="muted small">with {pluralize(counts.versions, "version")}</span>
             </dd>
           </div>
           <div>
@@ -285,8 +286,8 @@ function SystemTab() {
           <>
             <p>
               {storage.unreferencedCount === 1
-                ? `1 stored file (${bytes(storage.unreferencedBytes)}) belongs to no version, usually because its project was deleted. Removing it can't affect any artifact.`
-                : `${storage.unreferencedCount} stored files (${bytes(storage.unreferencedBytes)}) belong to no version, usually because their project was deleted. Removing them can't affect any artifact.`}
+                ? `1 stored file (${bytes(storage.unreferencedBytes)}) belongs to no version, usually because its project was deleted. Removing it can't affect any document.`
+                : `${storage.unreferencedCount} stored files (${bytes(storage.unreferencedBytes)}) belong to no version, usually because their project was deleted. Removing them can't affect any document.`}
             </p>
             <Button variant="danger" onClick={() => setConfirming(true)}>
               Remove unused files
@@ -309,7 +310,7 @@ function SystemTab() {
               <div>
                 <dt>Indexed</dt>
                 <dd>
-                  {pluralize(semantic.indexed, "artifact")} <span className="muted small">in {pluralize(semantic.chunks, "passage")}</span>
+                  {pluralize(semantic.indexed, "document")} <span className="muted small">in {pluralize(semantic.chunks, "passage")}</span>
                 </dd>
               </div>
               <div>
@@ -323,14 +324,72 @@ function SystemTab() {
               </p>
             ) : (
               <p className="muted small">
-                Embeddings come from <code>{semantic.server}</code>. New and edited artifacts are indexed in the background, usually within a few
+                Embeddings come from <code>{semantic.server}</code>. New and edited documents are indexed in the background, usually within a few
                 seconds.
               </p>
             )}
           </>
         ) : (
           <p className="muted small">
-            Off. Search matches keywords only. To also find artifacts by meaning, set <code>EMBEDDINGS_URL</code> to an Ollama server (see the README).
+            Off. Search matches keywords only. To also find documents by meaning, set <code>EMBEDDINGS_URL</code> to an Ollama server (see the README).
+          </p>
+        )}
+      </section>
+
+      <section className="card card-pad">
+        <h2>Reading text from files</h2>
+        <p className="muted small">
+          Search finds PDFs, Office files, images and recordings by the text inside them. It's read in the background after each upload.
+        </p>
+        <dl className="stats">
+          <div>
+            <dt>PDFs</dt>
+            <dd>{yes(text.pdf, "Needs pdftotext (poppler-utils)")}</dd>
+          </div>
+          <div>
+            <dt>Scans and images (OCR)</dt>
+            <dd>{yes(text.ocr, "Needs Tesseract")}</dd>
+          </div>
+          <div>
+            <dt>Word, Excel, PowerPoint</dt>
+            <dd>{yes(true, "")}</dd>
+          </div>
+          <div>
+            <dt>Audio and video</dt>
+            <dd>
+              {!text.transcription
+                ? yes(false, "Off: set TRANSCRIBE_URL")
+                : !text.transcription.ffmpeg
+                  ? yes(false, "Needs ffmpeg")
+                  : <>
+                      <Badge tone="ok">On</Badge> <span className="muted small">{text.transcription.server}</span>
+                    </>}
+            </dd>
+          </div>
+        </dl>
+        <dl className="stats">
+          <div>
+            <dt>Read</dt>
+            <dd>{pluralize(text.done, "file")}</dd>
+          </div>
+          <div>
+            <dt>In progress</dt>
+            <dd>{text.pending}</dd>
+          </div>
+          <div>
+            <dt>Couldn't read</dt>
+            <dd>{text.failed}</dd>
+          </div>
+          {text.waiting > 0 && (
+            <div>
+              <dt>Waiting for a tool</dt>
+              <dd>{text.waiting}</dd>
+            </div>
+          )}
+        </dl>
+        {text.lastError && (
+          <p className="error-box">
+            Transcription paused: {text.lastError.message}, last tried <Time iso={text.lastError.at} />. It retries on its own.
           </p>
         )}
       </section>
@@ -372,7 +431,7 @@ function SystemTab() {
         error={cleanup.error}
       >
         <p>
-          This permanently deletes {bytes(storage.unreferencedBytes)} of files that no artifact version uses. Backups you've already taken keep their copies.
+          This permanently deletes {bytes(storage.unreferencedBytes)} of files that no document version uses. Backups you've already taken keep their copies.
         </p>
       </ConfirmDialog>
     </div>

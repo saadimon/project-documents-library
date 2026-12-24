@@ -4,15 +4,15 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   api,
   ApiError,
-  ARTIFACT_TYPES,
+  DOCUMENT_TYPES,
   isTextual,
   paths,
-  type ArtifactDetail,
-  type ArtifactType,
+  type DocumentDetail,
+  type DocumentType,
   type Version,
 } from "../api";
 import { DiffView } from "../components/DiffView";
-import { SaveArtifactDialog } from "../components/SaveArtifactDialog";
+import { SaveDocumentDialog } from "../components/SaveDocumentDialog";
 import { SourceView } from "../components/SourceView";
 import { TagInput } from "../components/TagInput";
 import {
@@ -31,19 +31,80 @@ import {
   TypeBadge,
 } from "../components/ui";
 import { bytes, dateTime, TYPE_LABELS } from "../format";
-import { invalidateArtifacts, useArtifact, useComments, useContent, useMe, usePreviewLink, useProject, useVersions } from "../queries";
+import { invalidateDocuments, useDocument, useDocumentText, useComments, useContent, useMe, usePreviewLink, useProject, useVersions } from "../queries";
 import { Comments } from "../components/Comments";
 import { ShareDialog } from "../components/ShareDialog";
 
 type Tab = "preview" | "source" | "history" | "diff" | "comments";
 
-const PREVIEW_NOTES: Partial<Record<ArtifactType, string>> = {
+const PREVIEW_NOTES: Partial<Record<DocumentType, string>> = {
   react: "Rendered in a sandbox with React 19 and Tailwind loaded from public CDNs (esm.sh, unpkg, jsDelivr).",
   mermaid: "Rendered in a sandbox with Mermaid from jsDelivr.",
   html: "Runs in a sandbox on a separate origin: it can't see your session or this app's data.",
+  pdf: "Drawn by PDF.js from jsDelivr, in a sandbox on a separate origin.",
+  word: "Converted by mammoth from jsDelivr. Layout is simplified; download the file for the original.",
+  spreadsheet: "Read by SheetJS, showing up to 1,000 rows per sheet.",
 };
 
-function PreviewFrame({ project, slug, version, type, title }: { project: string; slug: string; version: number; type: ArtifactType; title: string }) {
+const TEXT_SOURCES: Record<string, string> = {
+  pdf: "Text from the PDF",
+  ocr: "Text recognized by OCR",
+  office: "Text from the document",
+  transcript: "Transcript",
+};
+
+const KIND_NAMES: Record<string, string> = {
+  pdf: "PDFs",
+  office: "Office files",
+  ocr: "images",
+  transcript: "audio and video",
+};
+
+/** For binary files: the text found in them, which is also what search sees. */
+function TextPanel({ project, doc, version }: { project: string; doc: DocumentDetail; version: Version }) {
+  const text = useDocumentText(project, doc.slug, version.version, true);
+  const header = (label: string, copy?: string) => (
+    <div className="source-toolbar">
+      <span className="muted small">
+        {label} · {version.filename ?? version.mimeType} · {bytes(version.size)}
+      </span>
+      <div className="preview-actions">
+        {copy && <CopyButton text={copy} label="Copy text" />}
+        <DownloadLink project={project} doc={doc} version={version} small />
+      </div>
+    </div>
+  );
+  if (text.isPending) return <Spinner label="Loading text" />;
+  if (text.isError) return <ErrorBox error={text.error} />;
+  const t = text.data;
+  if (t.state === "done") {
+    return (
+      <div className="source">
+        {header(TEXT_SOURCES[t.method] ?? "Text", t.text)}
+        {t.text.trim() ? <pre className="code-view extracted-text">{t.text}</pre> : <Empty title="No text found">Nothing readable was found in this file.</Empty>}
+      </div>
+    );
+  }
+  const states = {
+    pending: ["Reading the text…", "It will be searchable when this finishes. Recordings take about as long as they last, or longer."],
+    unavailable: ["Text not available", `This server isn't set up to read ${KIND_NAMES[t.state === "unavailable" ? t.kind : ""] ?? "this kind of file"}. An admin can see what's missing under Admin → System.`],
+    failed: ["Couldn't read the text", t.state === "failed" ? t.error : ""],
+    none: ["No text in this file", "Download it to open it in another app."],
+    text: ["", ""],
+  } as const;
+  const [title, body] = states[t.state];
+  return (
+    <div className="source">
+      {header(t.state === "pending" ? "Reading text" : "Binary file")}
+      <Empty title={title}>
+        {t.state === "pending" && <Spinner label="Reading text" />}
+        <p>{body}</p>
+      </Empty>
+    </div>
+  );
+}
+
+function PreviewFrame({ project, slug, version, type, title }: { project: string; slug: string; version: number; type: DocumentType; title: string }) {
   const link = usePreviewLink(project, slug, version, true);
   const [reloads, setReloads] = useState(0);
   if (link.isPending) return <Spinner label="Preparing preview" />;
@@ -77,26 +138,10 @@ function PreviewFrame({ project, slug, version, type, title }: { project: string
   );
 }
 
-function SourceTab({ project, artifact, version }: { project: string; artifact: ArtifactDetail; version: Version }) {
+function SourceTab({ project, doc, version }: { project: string; doc: DocumentDetail; version: Version }) {
   const textual = isTextual(version.mimeType);
-  const content = useContent(project, artifact.slug, version.version, textual);
-  if (version.mimeType.startsWith("image/") && !textual) {
-    return (
-      <div className="image-view">
-        <img src={paths.content(project, artifact.slug, version.version)} alt={artifact.title} />
-      </div>
-    );
-  }
-  if (!textual) {
-    return (
-      <Empty title="Binary file">
-        <p>
-          {version.mimeType} · {bytes(version.size)}
-        </p>
-        <DownloadLink project={project} artifact={artifact} version={version} />
-      </Empty>
-    );
-  }
+  const content = useContent(project, doc.slug, version.version, textual);
+  if (!textual) return <TextPanel project={project} doc={doc} version={version} />;
   if (content.isPending) return <Spinner label="Loading source" />;
   if (content.isError) return <ErrorBox error={content.error} />;
   return (
@@ -107,14 +152,14 @@ function SourceTab({ project, artifact, version }: { project: string; artifact: 
         </span>
         <CopyButton text={content.data} label="Copy source" />
       </div>
-      <SourceView text={content.data} type={artifact.type} />
+      <SourceView text={content.data} type={doc.type} />
     </div>
   );
 }
 
-function DownloadLink({ project, artifact, version }: { project: string; artifact: ArtifactDetail; version: Version }) {
+function DownloadLink({ project, doc, version, small }: { project: string; doc: DocumentDetail; version: Version; small?: boolean }) {
   return (
-    <a className="btn btn-secondary" href={paths.content(project, artifact.slug, version.version)} download={version.filename ?? artifact.slug}>
+    <a className={small ? "btn btn-ghost btn-sm" : "btn btn-secondary"} href={paths.content(project, doc.slug, version.version)} download={version.filename ?? doc.slug}>
       Download
     </a>
   );
@@ -220,22 +265,22 @@ function DiffTab({
   );
 }
 
-function EditDetailsDialog({ open, onClose, project, artifact }: { open: boolean; onClose: () => void; project: string; artifact: ArtifactDetail }) {
+function EditDetailsDialog({ open, onClose, project, doc }: { open: boolean; onClose: () => void; project: string; doc: DocumentDetail }) {
   const qc = useQueryClient();
-  const [title, setTitle] = useState(artifact.title);
-  const [type, setType] = useState<ArtifactType>(artifact.type);
-  const [description, setDescription] = useState(artifact.description);
-  const [sourceUrl, setSourceUrl] = useState(artifact.sourceUrl ?? "");
+  const [title, setTitle] = useState(doc.title);
+  const [type, setType] = useState<DocumentType>(doc.type);
+  const [description, setDescription] = useState(doc.description);
+  const [sourceUrl, setSourceUrl] = useState(doc.sourceUrl ?? "");
   const save = useMutation({
     mutationFn: () =>
-      api.patch(paths.artifact(project, artifact.slug), {
+      api.patch(paths.document(project, doc.slug), {
         title,
         type,
         description,
         sourceUrl: sourceUrl.trim() || null,
       }),
     onSuccess: () => {
-      invalidateArtifacts(qc);
+      invalidateDocuments(qc);
       void qc.invalidateQueries({ queryKey: ["preview"] });
       onClose();
     },
@@ -252,18 +297,18 @@ function EditDetailsDialog({ open, onClose, project, artifact }: { open: boolean
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" form="edit-artifact" busy={save.isPending}>
+          <Button variant="primary" type="submit" form="edit-document" busy={save.isPending}>
             Save
           </Button>
         </>
       }
     >
-      <form id="edit-artifact" className="form" onSubmit={submit}>
+      <form id="edit-document" className="form" onSubmit={submit}>
         <Field label="Title">{(id) => <input id={id} className="input" value={title} onChange={(e) => setTitle(e.target.value)} required />}</Field>
         <Field label="Type" hint="Changes how it previews. The stored content is not modified.">
           {(id) => (
-            <select id={id} className="input" value={type} onChange={(e) => setType(e.target.value as ArtifactType)}>
-              {ARTIFACT_TYPES.map((t) => (
+            <select id={id} className="input" value={type} onChange={(e) => setType(e.target.value as DocumentType)}>
+              {DOCUMENT_TYPES.map((t) => (
                 <option key={t} value={t}>
                   {TYPE_LABELS[t]}
                 </option>
@@ -275,7 +320,7 @@ function EditDetailsDialog({ open, onClose, project, artifact }: { open: boolean
           {(id) => <textarea id={id} className="input" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />}
         </Field>
         <Field label="Source link">
-          {(id) => <input id={id} className="input" type="url" value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://claude.ai/chat/…" />}
+          {(id) => <input id={id} className="input" type="url" value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} placeholder="https://…" />}
         </Field>
         <ErrorBox error={save.error} />
       </form>
@@ -283,73 +328,73 @@ function EditDetailsDialog({ open, onClose, project, artifact }: { open: boolean
   );
 }
 
-function ArtifactTags({ project, artifact, canEdit }: { project: string; artifact: ArtifactDetail; canEdit: boolean }) {
+function DocumentTags({ project, doc, canEdit }: { project: string; doc: DocumentDetail; canEdit: boolean }) {
   const qc = useQueryClient();
   const setTags = useMutation({
-    mutationFn: (tags: string[]) => api.put(`${paths.artifact(project, artifact.slug)}/tags`, { tags }),
-    onSuccess: () => invalidateArtifacts(qc),
+    mutationFn: (tags: string[]) => api.put(`${paths.document(project, doc.slug)}/tags`, { tags }),
+    onSuccess: () => invalidateDocuments(qc),
   });
   if (!canEdit) {
-    return artifact.tags.length ? (
+    return doc.tags.length ? (
       <div className="tag-list">
-        {artifact.tags.map((t) => (
+        {doc.tags.map((t) => (
           <TagChip key={t} tag={t} to={`/search?tag=${encodeURIComponent(t)}`} />
         ))}
       </div>
     ) : null;
   }
   return (
-    <div className="artifact-tags">
-      <TagInput value={setTags.isPending ? (setTags.variables ?? artifact.tags) : artifact.tags} onChange={(tags) => setTags.mutate(tags)} />
+    <div className="document-tags">
+      <TagInput value={setTags.isPending ? (setTags.variables ?? doc.tags) : doc.tags} onChange={(tags) => setTags.mutate(tags)} />
       <ErrorBox error={setTags.error} />
     </div>
   );
 }
 
-export function ArtifactPage() {
-  const { project: p = "", artifact: a = "" } = useParams();
+export function DocumentPage() {
+  const { project: p = "", document: a = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { data: me } = useMe();
   const project = useProject(p);
-  const artifact = useArtifact(p, a);
+  const query = useDocument(p, a);
   const versions = useVersions(p, a);
   const [dialog, setDialog] = useState<"version" | "edit" | "delete" | "share" | null>(null);
   const comments = useComments(p, a);
 
   const del = useMutation({
-    mutationFn: () => api.delete(paths.artifact(p, a)),
+    mutationFn: () => api.delete(paths.document(p, a)),
     onSuccess: () => {
-      invalidateArtifacts(qc);
+      invalidateDocuments(qc);
       navigate(`/p/${p}`);
     },
   });
   const restore = useMutation({
-    mutationFn: () => api.post(`${paths.artifact(p, a)}/restore`),
-    onSuccess: () => invalidateArtifacts(qc),
+    mutationFn: () => api.post(`${paths.document(p, a)}/restore`),
+    onSuccess: () => invalidateDocuments(qc),
   });
 
-  if (artifact.isPending) return <Spinner />;
-  if (artifact.isError) {
-    if (artifact.error instanceof ApiError && artifact.error.status === 404) {
+  if (query.isPending) return <Spinner />;
+  if (query.isError) {
+    if (query.error instanceof ApiError && query.error.status === 404) {
       return (
-        <Empty title="Artifact not found">
+        <Empty title="Document not found">
           <p>It may have been deleted, or you may not have access.</p>
           <Link to={`/p/${p}`}>Back to the project</Link>
         </Empty>
       );
     }
-    return <ErrorBox error={artifact.error} />;
+    return <ErrorBox error={query.error} />;
   }
 
-  const art = artifact.data;
-  const latest = art.latestVersion;
+  const doc = query.data;
+  const latest = doc.latestVersion;
   const vParam = Number(params.get("v"));
   const selected = Number.isInteger(vParam) && vParam > 0 ? vParam : latest;
-  const list = versions.data ?? [art.latest];
+  const list = versions.data ?? [doc.latest];
   const version = list.find((v) => v.version === selected);
-  const tab = (params.get("tab") as Tab | null) ?? (art.previewable ? "preview" : "source");
+  const tab = (params.get("tab") as Tab | null) ?? (doc.previewable ? "preview" : "source");
   const canEdit = !me?.readOnly && (project.data?.access === "owner" || project.data?.access === "editor") && !project.data?.archived;
   const pinned = selected !== latest;
 
@@ -371,7 +416,7 @@ export function ArtifactPage() {
       <PageHeader
         title={
           <>
-            {art.title} <TypeBadge type={art.type} />
+            {doc.title} <TypeBadge type={doc.type} />
           </>
         }
         crumbs={[
@@ -380,8 +425,8 @@ export function ArtifactPage() {
         ]}
         actions={
           <>
-            {version && <DownloadLink project={p} artifact={art} version={version} />}
-            {canEdit && !art.deleted && (
+            {version && <DownloadLink project={p} doc={doc} version={version} />}
+            {canEdit && !doc.deleted && (
               <>
                 <Button onClick={() => setDialog("share")}>Share</Button>
                 <Button onClick={() => setDialog("edit")}>Edit details</Button>
@@ -394,8 +439,8 @@ export function ArtifactPage() {
         }
       >
         <div className="header-meta">
-          <code className="ref">{pinned ? `${art.ref}@v${selected}` : art.ref}</code>
-          <CopyButton text={pinned ? `${art.ref}@v${selected}` : art.ref} label="Copy reference" />
+          <code className="ref">{pinned ? `${doc.ref}@v${selected}` : doc.ref}</code>
+          <CopyButton text={pinned ? `${doc.ref}@v${selected}` : doc.ref} label="Copy reference" />
           <label className="inline-field">
             <span className="sr-only">Version</span>
             <select className="input input-sm" value={selected} onChange={(e) => update({ v: Number(e.target.value) === latest ? null : e.target.value })}>
@@ -408,21 +453,21 @@ export function ArtifactPage() {
             </select>
           </label>
           <span className="muted">
-            Created by {art.createdBy.name} <Time iso={art.createdAt} /> · updated <Time iso={art.updatedAt} />
+            Created by {doc.createdBy.name} <Time iso={doc.createdAt} /> · updated <Time iso={doc.updatedAt} />
           </span>
-          {art.sourceUrl && (
-            <a href={art.sourceUrl} target="_blank" rel="noopener noreferrer">
+          {doc.sourceUrl && (
+            <a href={doc.sourceUrl} target="_blank" rel="noopener noreferrer">
               Source chat
             </a>
           )}
         </div>
-        {art.description && <p className="lede">{art.description}</p>}
-        <ArtifactTags project={p} artifact={art} canEdit={canEdit && !art.deleted} />
+        {doc.description && <p className="lede">{doc.description}</p>}
+        <DocumentTags project={p} doc={doc} canEdit={canEdit && !doc.deleted} />
       </PageHeader>
 
-      {art.deleted && (
+      {doc.deleted && (
         <div className="banner banner-warn" role="status">
-          This artifact is in the trash.
+          This document is in the trash.
           {canEdit && (
             <Button size="sm" onClick={() => restore.mutate()} busy={restore.isPending}>
               Restore
@@ -440,12 +485,12 @@ export function ArtifactPage() {
       )}
 
       <Tabs
-        label="Artifact views"
+        label="Document views"
         value={tab}
         onChange={(t) => update({ tab: t })}
         tabs={[
-          { id: "preview", label: "Preview", hidden: !art.previewable },
-          { id: "source", label: "Source" },
+          { id: "preview", label: "Preview", hidden: !doc.previewable },
+          { id: "source", label: version && !isTextual(version.mimeType) ? "Text" : "Source" },
           { id: "history", label: `History (${list.length})` },
           { id: "diff", label: "Compare" },
           { id: "comments", label: comments.data?.length ? `Comments (${comments.data.length})` : "Comments" },
@@ -461,8 +506,8 @@ export function ArtifactPage() {
               <Button onClick={() => update({ v: null })}>Go to latest</Button>
             </Empty>
           )
-        ) : tab === "preview" && art.previewable ? (
-          <PreviewFrame project={p} slug={a} version={selected} type={art.type} title={art.title} />
+        ) : tab === "preview" && doc.previewable ? (
+          <PreviewFrame project={p} slug={a} version={selected} type={doc.type} title={doc.title} />
         ) : tab === "history" ? (
           versions.isError ? (
             <ErrorBox error={versions.error} />
@@ -479,17 +524,17 @@ export function ArtifactPage() {
             project={p}
             slug={a}
             version={selected}
-            canComment={!me?.readOnly && !art.deleted && !project.data?.archived}
+            canComment={!me?.readOnly && !doc.deleted && !project.data?.archived}
             onViewVersion={(v) => update({ v: v === latest ? null : v, tab: null })}
           />
         ) : tab === "diff" ? (
           <DiffTab project={p} slug={a} versions={list} from={diffFrom} to={diffTo} setRange={(from, to) => update({ from, to })} />
         ) : (
-          <SourceTab project={p} artifact={art} version={version} />
+          <SourceTab project={p} doc={doc} version={version} />
         )}
       </div>
 
-      {canEdit && !art.deleted && (
+      {canEdit && !doc.deleted && (
         <div className="page-footer-actions">
           <Button variant="ghost" className="danger-text" onClick={() => setDialog("delete")}>
             Move to trash
@@ -497,9 +542,9 @@ export function ArtifactPage() {
         </div>
       )}
 
-      <SaveArtifactDialog open={dialog === "version"} onClose={() => setDialog(null)} project={p} existing={{ slug: art.slug, title: art.title, type: art.type }} />
+      <SaveDocumentDialog open={dialog === "version"} onClose={() => setDialog(null)} project={p} existing={{ slug: doc.slug, title: doc.title, type: doc.type }} />
       {dialog === "share" && <ShareDialog open onClose={() => setDialog(null)} project={p} slug={a} selected={selected} latest={latest} />}
-      {dialog === "edit" && <EditDetailsDialog open onClose={() => setDialog(null)} project={p} artifact={art} />}
+      {dialog === "edit" && <EditDetailsDialog open onClose={() => setDialog(null)} project={p} doc={doc} />}
       <ConfirmDialog
         open={dialog === "delete"}
         onClose={() => setDialog(null)}
@@ -510,7 +555,7 @@ export function ArtifactPage() {
         error={del.error}
       >
         <p>
-          <strong>{art.title}</strong> and its {list.length} version{list.length === 1 ? "" : "s"} will be hidden from search. Editors can restore it from the
+          <strong>{doc.title}</strong> and its {list.length} version{list.length === 1 ? "" : "s"} will be hidden from search. Editors can restore it from the
           project's Trash.
         </p>
       </ConfirmDialog>
