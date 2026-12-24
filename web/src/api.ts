@@ -144,6 +144,15 @@ export interface AuditEntry {
   createdAt: string;
 }
 
+export interface Connection {
+  id: string;
+  name: string;
+  redirectHost: string;
+  readOnly: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
 export interface SystemReport {
   app: { version: string; node: string; sqlite: string; schemaVersion: number; uptimeSeconds: number; dataDir: string };
   counts: { users: number; projects: number; artifacts: number; versions: number };

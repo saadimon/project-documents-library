@@ -3,8 +3,8 @@
 A self-hosted library for the artifacts Claude generates (HTML pages, React components,
 Markdown, diagrams, SVGs, code), organized by project, versioned, tagged and searchable.
 
-**Status: phase 4 (core API, web UI, MCP server, CLI, Docker image, backups).** Next: single sign-on, a claude.ai
-connector (OAuth), share links and comments.
+**Status: phase 5 in progress.** Done: core API, web UI, MCP server with OAuth (works as a Claude connector), CLI, Docker
+image, backups. Next: single sign-on, share links, comments, semantic search.
 
 ## Run it
 
@@ -124,14 +124,23 @@ React previews need those CDNs to be reachable from the viewer's browser. Import
 ## MCP server
 
 Claude can save and find artifacts itself through the MCP server at `/mcp` (Streamable HTTP, JSON responses, no
-sessions). Create an API token in **Settings → API tokens**, then add it to Claude Code:
+sessions). Clients sign in with OAuth, or send an API token.
+
+**Claude (claude.ai, desktop and mobile):** add a custom connector with the URL `https://artifacts.example.com/mcp`.
+Claude registers itself, opens this app's consent screen (sign in if needed), and you choose full or read-only
+access. Anthropic's servers make the calls, so the app must be reachable from the internet over HTTPS (see
+[Deploy](#deploy)); `localhost` won't work for connectors.
+
+**Claude Code:** `claude mcp add --transport http artifacts https://artifacts.example.com/mcp`, then run `/mcp` to
+sign in through the browser. This also works against `http://localhost:8080/mcp`. Or skip OAuth with an API token
+from **Settings → API tokens**:
 
 ```sh
 claude mcp add --transport http artifacts http://localhost:8080/mcp --header "Authorization: Bearer cac_…"
 ```
 
-Any MCP client that can send a bearer header works the same way. A read-only token gives Claude search and read
-access only. Requests that carry an `Origin` header must come from the app's own origin.
+Connected apps are listed in **Settings → Connected apps**, where you can disconnect them. A read-only connection or
+token gives search and read access only. Requests that carry an `Origin` header must come from the app's own origin.
 
 | Tool | Does |
 |---|---|
@@ -143,8 +152,19 @@ access only. Requests that carry an `Origin` header must come from the app's own
 | `tag_artifact` | Add and remove tags |
 | `list_tags` | Tag vocabulary with counts |
 
-Claude.ai's remote connectors need OAuth, which this server doesn't offer yet; use Claude Code or another client
-that accepts a bearer header.
+### OAuth details
+
+The app is its own authorization server, following the MCP authorization spec: protected resource metadata
+(RFC 9728) at `/.well-known/oauth-protected-resource/mcp`, server metadata (RFC 8414) at
+`/.well-known/oauth-authorization-server`, open dynamic client registration (RFC 7591) at `/oauth/register`, the
+authorization code flow with PKCE (S256 only) and resource indicators (RFC 8707), and `/oauth/token`.
+
+- Access tokens last an hour and work only at `/mcp`, not the REST API. Refresh tokens rotate on every use and last
+  30 days; reusing an old one, or replaying an authorization code, revokes the whole connection.
+- Redirect URIs must be `https`, `http` on localhost, or an app's own scheme. An unregistered redirect gets an
+  error page, never a redirect.
+- The consent screen names the host the browser will be sent back to, because an app chooses its own display name.
+- Registrations are rate-limited per address, and ones never used to sign in are deleted after a day.
 
 ## CLI
 
@@ -213,6 +233,8 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET admin/system` | Admin: app, Node and SQLite versions; counts; storage use including unreferenced files |
 | `POST admin/storage/cleanup` | Admin: `{ dryRun? }`; deletes files no version references |
 | `GET admin/backup` | Admin: streams a `.tar.gz` backup (read-only tokens allowed) |
+| `GET/POST oauth/authorize` | Signed-in session only: describe an OAuth request for the consent screen / approve or decline it |
+| `GET oauth/connections` · `DELETE oauth/connections/:id` | Apps you connected through OAuth / disconnect one |
 | `GET/POST projects` | List (`?archived=true` includes archived) / create `{ name, slug?, description?, visibility? }` |
 | `GET/PATCH projects/:p` | Read / update `{ name?, description?, visibility?, archived? }` |
 | `DELETE projects/:p?confirm=:p` | Permanently delete a project and its artifacts |

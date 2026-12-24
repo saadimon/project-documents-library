@@ -9,6 +9,7 @@ import {
   type ArtifactDetail,
   type ArtifactType,
   type AuditEntry,
+  type Connection,
   type Invite,
   type Me,
   type Member,
@@ -172,6 +173,13 @@ export function useAudit() {
       api.get<{ entries: AuditEntry[]; nextBefore: number | null }>(`/admin/audit${qs({ limit: 50, before: pageParam })}`),
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (last) => last.nextBefore ?? undefined,
+  });
+}
+
+export function useConnections() {
+  return useQuery({
+    queryKey: ["connections"],
+    queryFn: async () => (await api.get<{ connections: Connection[] }>("/oauth/connections")).connections,
   });
 }
 

@@ -15,6 +15,9 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     // Keep the browser's Origin header so the API's CSRF check sees http://localhost:5173.
-    proxy: { "/api": { target: api, changeOrigin: false } },
+    // /oauth/authorize is a page in this app, so only the machine endpoints are proxied.
+    proxy: Object.fromEntries(
+      ["/api", "/mcp", "/.well-known", "/oauth/token", "/oauth/register"].map((p) => [p, { target: api, changeOrigin: false }]),
+    ),
   },
 });

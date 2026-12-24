@@ -226,7 +226,7 @@ function publicToken(t: TokenRow) {
 export function createToken(ctx: Ctx, actor: Actor, name: string, readOnly: boolean) {
   requireWritable(actor);
   // A token can never grant more than the token that created it.
-  if (actor.via === "token") throw forbidden("API tokens cannot create other tokens");
+  if (actor.via !== "session") throw forbidden("Only a signed-in session can create API tokens");
   const value = newSecret("cac");
   const row: TokenRow = {
     id: newId(),

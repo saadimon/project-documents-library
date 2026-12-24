@@ -1,8 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { api, type ApiToken } from "../api";
+import { api, type ApiToken, type Connection } from "../api";
 import { Badge, Button, ConfirmDialog, CopyButton, ErrorBox, Field, PageHeader, Spinner, Time } from "../components/ui";
-import { useMe, useTokens } from "../queries";
+import { useConnections, useMe, useTokens } from "../queries";
 
 function Profile() {
   const { data: me } = useMe();
@@ -209,6 +209,81 @@ function Tokens() {
   );
 }
 
+function ConnectedApps() {
+  const connections = useConnections();
+  const qc = useQueryClient();
+  const [revoking, setRevoking] = useState<Connection | null>(null);
+  const revoke = useMutation({
+    mutationFn: (id: string) => api.delete(`/oauth/connections/${id}`),
+    onSuccess: () => {
+      setRevoking(null);
+      void qc.invalidateQueries({ queryKey: ["connections"] });
+    },
+  });
+  return (
+    <section className="card card-pad">
+      <h2>Connected apps</h2>
+      <p className="muted">
+        Apps you signed in to through OAuth, such as the Claude connector. They reach your artifacts only through the MCP server at{" "}
+        <code>{location.origin}/mcp</code>.
+      </p>
+      {connections.isPending ? (
+        <Spinner />
+      ) : connections.isError ? (
+        <ErrorBox error={connections.error} />
+      ) : connections.data.length === 0 ? (
+        <p className="muted small">No connected apps. Add this server as a custom connector in Claude, using the URL above.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>App</th>
+                <th>Returns to</th>
+                <th>Access</th>
+                <th>Last used</th>
+                <th>Connected</th>
+                <th aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {connections.data.map((a) => (
+                <tr key={a.id}>
+                  <td>{a.name}</td>
+                  <td className="muted">{a.redirectHost}</td>
+                  <td>{a.readOnly ? <Badge>Read-only</Badge> : <Badge tone="info">Full</Badge>}</td>
+                  <td className="muted">{a.lastUsedAt ? <Time iso={a.lastUsedAt} /> : "Never"}</td>
+                  <td className="muted">
+                    <Time iso={a.createdAt} />
+                  </td>
+                  <td className="actions">
+                    <Button size="sm" variant="ghost" className="danger-text" onClick={() => setRevoking(a)}>
+                      Disconnect
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <ConfirmDialog
+        open={revoking !== null}
+        onClose={() => setRevoking(null)}
+        onConfirm={() => revoking && revoke.mutate(revoking.id)}
+        title="Disconnect app?"
+        confirmLabel="Disconnect"
+        busy={revoke.isPending}
+        error={revoke.error}
+      >
+        <p>
+          <strong>{revoking?.name}</strong> loses access immediately. To use it again, connect it again from the app.
+        </p>
+      </ConfirmDialog>
+    </section>
+  );
+}
+
 export function SettingsPage() {
   const { data: me } = useMe();
   if (!me) return <Spinner />;
@@ -219,6 +294,7 @@ export function SettingsPage() {
         <Profile />
         {me.via === "session" && <Password />}
         {me.via === "session" && <Tokens />}
+        {me.via === "session" && <ConnectedApps />}
       </div>
     </div>
   );

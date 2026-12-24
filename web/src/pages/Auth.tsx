@@ -5,7 +5,7 @@ import { api, type User } from "../api";
 import { Button, ErrorBox, Field, Spinner } from "../components/ui";
 import { useAuthStatus, useMe } from "../queries";
 
-function AuthCard({ title, intro, children }: { title: string; intro?: string; children: React.ReactNode }) {
+export function AuthCard({ title, intro, children }: { title: string; intro?: string; children: React.ReactNode }) {
   return (
     <main className="auth-page">
       <div className="auth-card">
@@ -21,14 +21,23 @@ function AuthCard({ title, intro, children }: { title: string; intro?: string; c
   );
 }
 
+/** Where to go after signing in: the page that sent the user to sign in, else home. */
+function useReturnTo(): string {
+  const from = (useLocation().state as { from?: string } | null)?.from;
+  // Only same-app paths: never "//evil.example", which browsers treat as another host.
+  return from && from.startsWith("/") && !from.startsWith("//") ? from : "/";
+}
+
 function useSignedIn() {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const location = useLocation();
-  return () => {
+  const returnTo = useReturnTo();
+  return async () => {
+    // Load the signed-in user before leaving, or the auth guard on the next page
+    // still sees "signed out" and bounces back here, losing the return path.
+    await qc.refetchQueries({ queryKey: ["me"] });
     void qc.invalidateQueries();
-    const from = (location.state as { from?: string } | null)?.from;
-    navigate(from && from.startsWith("/") ? from : "/", { replace: true });
+    navigate(returnTo, { replace: true });
   };
 }
 
@@ -36,6 +45,7 @@ export function LoginPage() {
   const me = useMe();
   const status = useAuthStatus();
   const done = useSignedIn();
+  const returnTo = useReturnTo();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const login = useMutation({
@@ -43,7 +53,7 @@ export function LoginPage() {
     onSuccess: done,
   });
 
-  if (me.data) return <Navigate to="/" replace />;
+  if (me.data) return <Navigate to={returnTo} replace />;
   if (status.data?.needsSetup) return <Navigate to="/setup" replace />;
 
   const submit = (e: FormEvent) => {

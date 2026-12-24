@@ -132,4 +132,49 @@ export const migrations: string[] = [
     tokenize = 'porter unicode61'
   );
   `,
+
+  // 2: OAuth 2.1 for remote MCP clients such as the claude.ai connector.
+  `
+  -- Clients register themselves (RFC 7591). Public clients have no secret and rely on PKCE.
+  CREATE TABLE oauth_clients (
+    id            TEXT PRIMARY KEY,
+    secret_hash   TEXT,
+    name          TEXT NOT NULL,
+    redirect_uris TEXT NOT NULL,          -- JSON array
+    auth_method   TEXT NOT NULL CHECK (auth_method IN ('none', 'client_secret_post', 'client_secret_basic')),
+    created_at    TEXT NOT NULL
+  );
+
+  -- A user's consent for one client; revoking it ends every token issued under it.
+  CREATE TABLE oauth_grants (
+    id           TEXT PRIMARY KEY,
+    client_id    TEXT NOT NULL REFERENCES oauth_clients(id) ON DELETE CASCADE,
+    user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    read_only    INTEGER NOT NULL DEFAULT 0,
+    created_at   TEXT NOT NULL,
+    last_used_at TEXT,
+    revoked_at   TEXT
+  );
+  CREATE INDEX oauth_grants_user ON oauth_grants(user_id);
+
+  -- Authorization codes: single use, minutes long, bound to the PKCE challenge and redirect URI.
+  CREATE TABLE oauth_codes (
+    code_hash      TEXT PRIMARY KEY,
+    grant_id       TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+    redirect_uri   TEXT NOT NULL,
+    code_challenge TEXT NOT NULL,
+    expires_at     TEXT NOT NULL,
+    used_at        TEXT
+  );
+
+  -- Access tokens (an hour) and rotating refresh tokens, stored as SHA-256 hashes.
+  CREATE TABLE oauth_tokens (
+    token_hash TEXT PRIMARY KEY,
+    grant_id   TEXT NOT NULL REFERENCES oauth_grants(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+    expires_at TEXT NOT NULL,
+    used_at    TEXT                       -- set when a refresh token is rotated
+  );
+  CREATE INDEX oauth_tokens_grant ON oauth_tokens(grant_id);
+  `,
 ];

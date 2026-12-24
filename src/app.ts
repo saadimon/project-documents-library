@@ -10,6 +10,7 @@ import { workspaceRoutes } from "./http/routes/workspace.js";
 import { authenticate, requireAuth } from "./http/middleware.js";
 import { serveWeb } from "./http/static.js";
 import { mcpRoutes } from "./mcp/server.js";
+import { oauthApiRoutes, oauthRoutes } from "./http/routes/oauth.js";
 import type { Env } from "./http/env.js";
 import type { Ctx } from "./services/context.js";
 
@@ -55,11 +56,13 @@ export function createApp(ctx: Ctx) {
   api.route("/auth", authRoutes(ctx));
   api.use(requireAuth);
   api.route("/admin", adminRoutes(ctx));
+  api.route("/oauth", oauthApiRoutes(ctx));
   api.route("/projects", projectRoutes(ctx));
   api.route("/", workspaceRoutes(ctx));
 
   app.route("/api", api);
   app.route("/mcp", mcpRoutes(ctx));
+  app.route("/", oauthRoutes(ctx));
 
   if (fs.existsSync(ctx.config.webDir)) app.use(serveWeb(ctx.config.webDir));
 

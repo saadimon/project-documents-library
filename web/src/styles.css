@@ -1411,3 +1411,12 @@ a.btn {
   align-self: flex-start;
   text-decoration: none;
 }
+
+/* ------------------------------------------------------------- consent */
+.consent-list {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

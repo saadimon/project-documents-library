@@ -31,7 +31,7 @@ export function serveWeb(webDir: string): MiddlewareHandler {
     } catch {
       return next();
     }
-    if (/^\/(api|mcp)(\/|$)/.test(urlPath) || urlPath === "/healthz") return next();
+    if (/^\/(api|mcp|\.well-known|oauth\/(?:token|register))(\/|$)/.test(urlPath) || urlPath === "/healthz") return next();
 
     const file = path.join(root, path.normalize(urlPath));
     const inRoot = file === root || file.startsWith(root + path.sep);

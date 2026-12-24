@@ -23,7 +23,7 @@ export interface UserRow {
 /** Who is making a request, and how they authenticated. */
 export interface Actor {
   user: UserRow;
-  via: "session" | "token";
+  via: "session" | "token" | "oauth";
   /** True for read-only API tokens: every write is refused. */
   readOnly: boolean;
   tokenId?: string;

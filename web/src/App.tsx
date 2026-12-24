@@ -12,6 +12,7 @@ import { ProjectPage } from "./pages/Project";
 import { SearchPage } from "./pages/Search";
 import { SettingsPage } from "./pages/Settings";
 import { TagsPage } from "./pages/Tags";
+import { OAuthAuthorizePage } from "./pages/OAuthAuthorize";
 
 function RequireAuth() {
   const me = useMe();
@@ -111,6 +112,7 @@ export function App() {
       <Route path="/setup" element={<SetupPage />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route element={<RequireAuth />}>
+        <Route path="/oauth/authorize" element={<OAuthAuthorizePage />} />
         <Route element={<Layout />}>
           <Route index element={<HomePage />} />
           <Route path="/p/:project" element={<ProjectPage />} />

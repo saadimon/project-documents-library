@@ -3,6 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import { AppError } from "../lib/errors.js";
 import type { Actor, Ctx } from "../services/context.js";
+import { authenticateAccessToken } from "../services/oauth.js";
 import { authenticateToken } from "../services/users.js";
 import { tools, type Tool } from "./tools.js";
 
@@ -122,7 +123,11 @@ async function handle(ctx: Ctx, actor: Actor, msg: Request) {
 export function mcpRoutes(ctx: Ctx) {
   const app = new Hono();
   const appOrigin = new URL(ctx.config.baseUrl).origin;
-  const challenge = { "WWW-Authenticate": 'Bearer realm="artifact-compiler"' };
+  // RFC 9728: the challenge tells OAuth clients where to start signing in.
+  const resourceMetadata = `${ctx.config.baseUrl}/.well-known/oauth-protected-resource/mcp`;
+  const challenge = (invalid: boolean) => ({
+    "WWW-Authenticate": `Bearer resource_metadata="${resourceMetadata}"${invalid ? ', error="invalid_token"' : ""}`,
+  });
 
   app.use(
     bodyLimit({
@@ -137,8 +142,11 @@ export function mcpRoutes(ctx: Ctx) {
     if (origin && origin !== appOrigin) return httpError(403, "Origin not allowed");
 
     const auth = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "");
-    const actor = auth ? authenticateToken(ctx, auth[1]!) : null;
-    if (!actor) return httpError(401, "A valid API token is required (Authorization: Bearer cac_...)", challenge);
+    // API tokens (cac_) for scripts and Claude Code; OAuth access tokens (cao_) for connectors.
+    const actor = auth ? (authenticateToken(ctx, auth[1]!) ?? authenticateAccessToken(ctx, auth[1]!)) : null;
+    if (!actor) {
+      return httpError(401, "Sign in with OAuth, or send an API token (Authorization: Bearer cac_...)", challenge(Boolean(auth)));
+    }
 
     const accept = c.req.header("accept") ?? "";
     if (accept && !/application\/json|\*\/\*/.test(accept)) return httpError(406, "Client must accept application/json");
