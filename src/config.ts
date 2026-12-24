@@ -20,6 +20,8 @@ export interface Config {
   sessionTtlDays: number;
   inviteTtlDays: number;
   maxArtifactBytes: number;
+  /** Behind a reverse proxy: take the client address from X-Forwarded-For. */
+  trustProxy: boolean;
 }
 
 function str(name: string): string | undefined {
@@ -88,6 +90,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     sessionTtlDays: int("SESSION_TTL_DAYS", 30),
     inviteTtlDays: int("INVITE_TTL_DAYS", 7),
     maxArtifactBytes: int("MAX_ARTIFACT_BYTES", 10 * 1024 * 1024),
+    trustProxy: ["1", "true"].includes((str("TRUST_PROXY") ?? "").toLowerCase()),
     webDir: path.resolve(str("WEB_DIR") ?? path.join(here, "web")),
     ...overrides,
     previewPort,

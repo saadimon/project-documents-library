@@ -56,7 +56,16 @@ export const requireAuth: MiddlewareHandler<Env> = async (c, next) => {
   return next();
 };
 
-export function clientIp(c: C): string {
+/**
+ * The caller's address, for rate limiting. Behind a reverse proxy (TRUST_PROXY) every
+ * connection comes from the proxy, so use the address it appended to X-Forwarded-For:
+ * the last entry, the only one a client cannot forge through a single proxy.
+ */
+export function clientIp(c: C, trustProxy: boolean): string {
+  if (trustProxy) {
+    const last = c.req.header("x-forwarded-for")?.split(",").pop()?.trim();
+    if (last) return last;
+  }
   try {
     return getConnInfo(c).remote.address ?? "unknown";
   } catch {

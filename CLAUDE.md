@@ -12,6 +12,7 @@ npm run typecheck  # server (tsc) and web (tsc -p web)
 npm test           # API suite (vitest), ~10s
 npm run build      # dist/ (server) + dist/web (UI)
 npm start          # production: app on :8080, previews on :8081
+docker compose up -d --build   # the same, as the deployable image
 ```
 
 Run `npm run typecheck` and `npm test` before calling a change done.
@@ -27,9 +28,10 @@ Run `npm run typecheck` and `npm test` before calling a change done.
 | `src/preview/` | Preview server for the separate origin, and signed preview links |
 | `src/db/` | SQLite connection, append-only migrations (`schema.ts`), query helpers |
 | `src/storage/blobs.ts` | Content-addressed artifact file store |
-| `src/lib/` | Small shared helpers (errors, crypto, slugs/tags/refs, artifact types) |
+| `src/lib/` | Small shared helpers (errors, crypto, slugs/tags/refs, artifact types, a streaming tar.gz writer) |
 | `web/src/` | React UI: `api.ts` client, `queries.ts` hooks, `pages/`, `components/` |
 | `test/` | API-level tests run through `app.request()` |
+| `Dockerfile`, `docker-compose.yml` | The one image and its one-volume deployment |
 
 ## Design rules
 

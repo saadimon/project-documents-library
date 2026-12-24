@@ -1,7 +1,9 @@
+import { Readable } from "node:stream";
 import { Hono } from "hono";
 import { z } from "zod";
 import { listAudit } from "../../services/audit.js";
 import type { Ctx } from "../../services/context.js";
+import * as maintenance from "../../services/maintenance.js";
 import * as users from "../../services/users.js";
 import { actorOf, type Env } from "../env.js";
 import { body, query } from "../validate.js";
@@ -54,6 +56,23 @@ export function adminRoutes(ctx: Ctx) {
       }),
     );
     return c.json(listAudit(ctx, q));
+  });
+
+  app.get("/system", (c) => c.json(maintenance.systemReport(ctx, actorOf(c))));
+
+  app.post("/storage/cleanup", async (c) => {
+    const { dryRun } = await body(c, z.object({ dryRun: z.boolean().default(false) }));
+    return c.json(maintenance.cleanupStorage(ctx, actorOf(c), { dryRun }));
+  });
+
+  /** Streams a .tar.gz; read-only admin tokens may take backups (handy for cron). */
+  app.get("/backup", (c) => {
+    const { filename, stream } = maintenance.createBackup(ctx, actorOf(c));
+    return c.body(Readable.toWeb(stream) as ReadableStream, 200, {
+      "content-type": "application/gzip",
+      "content-disposition": `attachment; filename="${filename}"`,
+      "cache-control": "no-store",
+    });
   });
 
   return app;

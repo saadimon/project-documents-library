@@ -3,7 +3,8 @@
 A self-hosted library for the artifacts Claude generates (HTML pages, React components,
 Markdown, diagrams, SVGs, code), organized by project, versioned, tagged and searchable.
 
-**Status: phase 3 (core API, web UI, MCP server and CLI).** The Docker image comes next.
+**Status: phase 4 (core API, web UI, MCP server, CLI, Docker image, backups).** Next: single sign-on, a claude.ai
+connector (OAuth), share links and comments.
 
 ## Run it
 
@@ -17,9 +18,80 @@ npm run typecheck    # server and web UI
 npm run build && npm start   # production: http://localhost:8080, previews on :8081
 ```
 
+Or with Docker: `docker compose up -d` (see [Deploy](#deploy)).
+
 Open the app and you'll be taken to setup: the first account becomes the workspace admin, and
 everyone after that joins with an invite link from **Admin → Invites**. Configuration is through
 environment variables; see [.env.example](.env.example).
+
+## Deploy
+
+One image runs everything: API, web UI and the preview server, in one Node process with one `/data` volume.
+
+```sh
+docker compose up -d           # builds the image; app on :8080, previews on :8081
+docker compose logs -f app
+```
+
+For a real server, put a TLS reverse proxy in front and give previews their own hostname, so artifact code can
+never run on the app's origin. With [Caddy](https://caddyserver.com):
+
+```
+artifacts.example.com {
+	reverse_proxy localhost:8080
+}
+preview.artifacts.example.com {
+	reverse_proxy localhost:8081
+}
+```
+
+Then set these in a `.env` next to `docker-compose.yml` and run `docker compose up -d` again:
+
+```sh
+BASE_URL=https://artifacts.example.com
+PREVIEW_URL=https://preview.artifacts.example.com
+TRUST_PROXY=1     # rate limits use the visitor's address from X-Forwarded-For
+```
+
+With a proxy on the same host, publish the ports on loopback only (`127.0.0.1:8080:8080` in `docker-compose.yml`).
+An `https://` BASE_URL turns on Secure cookies. A preview hostname on a separate domain is stronger still, but a
+subdomain is safe: preview pages run sandboxed in an opaque origin and the app rejects their requests.
+
+- **Image:** `node:24-slim`, runs as the unprivileged `node` user (uid 1000), health check on `/healthz`. On
+  `docker stop` it finishes in-flight requests (up to 10 s), then closes the database cleanly.
+- **Data:** a named volume by default. To bind-mount a host directory instead, `chown 1000:1000` it first.
+- **Upgrades:** `git pull && docker compose up -d --build`. Migrations run on start and only ever add to the schema.
+  Take a backup first.
+
+### Backup and restore
+
+A backup is one `.tar.gz`: a consistent snapshot of the database (taken with `VACUUM INTO` while the app keeps
+serving), every stored file it references, the preview signing key and a `backup.json` manifest. It contains password
+hashes and all content, so keep it private.
+
+- **Web:** Admin → System → Download backup.
+- **CLI:** `cac backup -o backup.tar.gz`. A read-only admin token is enough, so a nightly cron job can't change data:
+
+  ```sh
+  0 3 * * *  CAC_URL=https://artifacts.example.com CAC_TOKEN=cac_… cac backup -o /backups/artifacts-$(date +\%F).tar.gz
+  ```
+
+To restore, stop the app, extract into an empty volume and start it again:
+
+```sh
+docker compose down
+docker volume rm claude-artifact-compiler_data          # or restore into a new volume
+docker compose run --rm -T --no-deps --entrypoint sh app -c "tar -xzf - -C /data" < backup.tar.gz
+docker compose up -d
+```
+
+Without Docker, extract into an empty `DATA_DIR`: `tar -xzf backup.tar.gz -C ./data`.
+
+### Cleaning up storage
+
+Deleting a project removes its versions but leaves their files in `blobs/`, because other artifacts may share identical
+content. **Admin → System** shows how much is unused and removes it (`cac cleanup --dry-run`, then `cac cleanup`).
+Only files that no version references are deleted, so every reference keeps working.
 
 ## Web UI
 
@@ -30,7 +102,8 @@ environment variables; see [.env.example](.env.example).
   and **Compare** for a line diff between any two versions. Copy a pinned reference (`project/artifact@v3`), edit tags
   inline, upload a new version.
 - **Search** across all projects, with highlighted matches. **Tags** shows the shared vocabulary; admins can rename
-  (merge) or delete tags. **Settings** has your profile, password and API tokens. **Admin** has users, invites and the audit log.
+  (merge) or delete tags. **Settings** has your profile, password and API tokens. **Admin** has users, invites, the audit log, and
+  **System**: backups, storage use and cleanup, and versions.
 
 ### How previews stay safe
 
@@ -87,6 +160,8 @@ cac import billing ./artifacts --tag imported                 # every file; slug
 cac search invoice --tag status:draft
 cac get billing/invoice-mock@v1 -o old.html
 cac tags
+cac backup -o backup.tar.gz                                   # admin
+cac cleanup --dry-run                                         # admin: files no version uses
 ```
 
 Every command takes `--json`. `CAC_URL` and `CAC_TOKEN` override the saved login, which suits CI. Files that
@@ -135,6 +210,9 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET admin/users` · `PATCH admin/users/:id` | Admin: `{ name?, role?, disabled? }` |
 | `GET/POST admin/invites` · `DELETE admin/invites/:id` | Admin: `{ email?, role? }`; returns a one-time `url` |
 | `GET admin/audit?limit&before` | Admin: audit log |
+| `GET admin/system` | Admin: app, Node and SQLite versions; counts; storage use including unreferenced files |
+| `POST admin/storage/cleanup` | Admin: `{ dryRun? }`; deletes files no version references |
+| `GET admin/backup` | Admin: streams a `.tar.gz` backup (read-only tokens allowed) |
 | `GET/POST projects` | List (`?archived=true` includes archived) / create `{ name, slug?, description?, visibility? }` |
 | `GET/PATCH projects/:p` | Read / update `{ name?, description?, visibility?, archived? }` |
 | `DELETE projects/:p?confirm=:p` | Permanently delete a project and its artifacts |
@@ -171,5 +249,5 @@ prefix. Text searches return a `snippet` per result: the best passage as segment
 ## Data
 
 Everything lives in `DATA_DIR`. `compiler.db` is SQLite in WAL mode. `blobs/` holds artifact files, addressed by
-SHA-256 and deduplicated. `secret.key` signs preview links (unless `SECRET_KEY` is set). Back up the whole directory. Deleting a project leaves its files in `blobs/`; a cleanup
-job is planned.
+SHA-256 and deduplicated. `secret.key` signs preview links (unless `SECRET_KEY` is set). Take backups through the
+app (see [Backup and restore](#backup-and-restore)) rather than copying files, which can catch the database mid-write.

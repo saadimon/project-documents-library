@@ -1389,3 +1389,25 @@ mark {
     max-width: 90px;
   }
 }
+
+/* --------------------------------------------------------------- stats */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px 20px;
+  margin: 0;
+}
+.stats dt {
+  color: var(--text-2);
+  font-size: 0.8125rem;
+}
+.stats dd {
+  margin: 2px 0 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+a.btn {
+  align-self: flex-start;
+  text-decoration: none;
+}

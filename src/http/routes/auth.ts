@@ -38,7 +38,7 @@ export function authRoutes(ctx: Ctx) {
         inviteToken: z.string().optional(),
       }),
     );
-    limiter.hit(`register:${clientIp(c)}`);
+    limiter.hit(`register:${clientIp(c, ctx.config.trustProxy)}`);
     const user = await users.register(ctx, input);
     startSession(c, users.createSession(ctx, user.id));
     return c.json({ user }, 201);
@@ -46,7 +46,7 @@ export function authRoutes(ctx: Ctx) {
 
   app.post("/login", async (c) => {
     const input = await body(c, z.object({ email, password }));
-    const key = `login:${input.email.toLowerCase()}:${clientIp(c)}`;
+    const key = `login:${input.email.toLowerCase()}:${clientIp(c, ctx.config.trustProxy)}`;
     limiter.hit(key);
     const { token, user } = await users.login(ctx, input.email, input.password);
     limiter.reset(key);

@@ -14,6 +14,7 @@ import {
   type Member,
   type Project,
   type SearchResult,
+  type SystemReport,
   type TagCount,
   type User,
   type Version,
@@ -172,6 +173,10 @@ export function useAudit() {
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (last) => last.nextBefore ?? undefined,
   });
+}
+
+export function useSystem() {
+  return useQuery({ queryKey: ["system"], queryFn: () => api.get<SystemReport>("/admin/system") });
 }
 
 /** After any change to artifacts, refetch everything that lists or counts them. */

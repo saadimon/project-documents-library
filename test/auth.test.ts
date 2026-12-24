@@ -110,6 +110,9 @@ describe("sessions", () => {
       last = (await c.post("/api/auth/login", { email: "admin@example.com", password: "wrong password!" })).status;
     }
     expect(last).toBe(429);
+    // Without TRUST_PROXY, a forged X-Forwarded-For must not open a fresh bucket.
+    const forged = await c.post("/api/auth/login", { email: "admin@example.com", password: PASSWORD }, { "x-forwarded-for": "203.0.113.9" });
+    expect(forged.status).toBe(429);
   });
 });
 

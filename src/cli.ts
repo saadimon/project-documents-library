@@ -7,6 +7,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { slugify } from "./lib/names.js";
 
@@ -22,6 +24,10 @@ Usage:
                                          Without SLUG, create one named after the file; with SLUG, add a version
   cac import PROJECT DIR [--tag T]...    Save every file under DIR (slug from its path); unchanged files are skipped
   cac tags [--prefix P]                  List tags in use
+
+Admin:
+  cac backup [-o FILE]                   Download a full backup (.tar.gz); a read-only admin token is enough
+  cac cleanup [--dry-run]                Delete stored files no version references (left by deleted projects)
 
 Add --json to any command for raw JSON output.
 Environment: CAC_URL and CAC_TOKEN override the saved login.`;
@@ -84,6 +90,15 @@ const enc = encodeURIComponent;
 const print = (s = ""): void => {
   process.stdout.write(s + "\n");
 };
+
+function size(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  return `${(n / 1024 ** 3).toFixed(2)} GB`;
+}
+
+const fileCount = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
 
 function table(rows: string[][]) {
   const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => (r[i] ?? "").length)));
@@ -258,6 +273,49 @@ const commands: Record<string, Command> = {
       if (json) return print(JSON.stringify(results, null, 2));
       const changed = results.filter((r) => !r.unchanged).length;
       print(`\n${files.length} files: ${changed} saved, ${files.length - changed} unchanged.`);
+    },
+  },
+
+  backup: {
+    options: { output: { type: "string", short: "o" } },
+    async run(_a, v) {
+      const conn = connection();
+      let res: Response;
+      try {
+        res = await fetch(`${conn.url}/api/admin/backup`, { headers: { authorization: `Bearer ${conn.token}` } });
+      } catch (err) {
+        throw new CliError(`Could not reach ${conn.url}: ${(err as Error).cause ?? (err as Error).message}`);
+      }
+      if (!res.ok || !res.body) {
+        const e = res.headers.get("content-type")?.includes("application/json")
+          ? ((await res.json()) as { error?: { message?: string } }).error?.message
+          : res.statusText;
+        throw new CliError(`${e} (HTTP ${res.status})`);
+      }
+      const suggested = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "artifact-compiler-backup.tar.gz";
+      const out = String(v.output ?? suggested);
+      // Stream to a temp name so an interrupted download never looks like a finished backup.
+      const partial = `${out}.partial`;
+      try {
+        await pipeline(Readable.fromWeb(res.body as import("node:stream/web").ReadableStream), fs.createWriteStream(partial, { mode: 0o600 }));
+      } catch (err) {
+        fs.rmSync(partial, { force: true });
+        throw new CliError(`Backup download failed: ${(err as Error).message}`);
+      }
+      fs.renameSync(partial, out);
+      print(`Wrote ${out} (${size(fs.statSync(out).size)})`);
+    },
+  },
+
+  cleanup: {
+    options: { "dry-run": { type: "boolean" } },
+    async run(_a, v, json) {
+      const r = await api<{ dryRun: boolean; blobs: number; bytes: number; tmpFiles: number }>("POST", "/admin/storage/cleanup", {
+        dryRun: v["dry-run"] === true,
+      });
+      if (json) return print(JSON.stringify(r, null, 2));
+      if (r.blobs === 0) return print("Nothing to clean up: every stored file belongs to a version.");
+      print(`${r.dryRun ? "Would remove" : "Removed"} ${fileCount(r.blobs)} that no version uses (${size(r.bytes)}).`);
     },
   },
 

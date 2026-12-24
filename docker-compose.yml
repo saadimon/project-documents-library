@@ -1,0 +1,24 @@
+# docker compose up -d   then open BASE_URL (default http://localhost:8080).
+# Behind a reverse proxy, set BASE_URL and PREVIEW_URL to the public URLs; they must be
+# different origins (e.g. two subdomains). See README "Deploy".
+services:
+  app:
+    build: .
+    image: claude-artifact-compiler:latest
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8080"
+      - "${PREVIEW_PORT:-8081}:8081"
+    environment:
+      BASE_URL: ${BASE_URL:-http://localhost:8080}
+      PREVIEW_URL: ${PREVIEW_URL:-http://localhost:8081}
+      # Set to 1 behind a reverse proxy, so sign-in rate limits see visitors' addresses.
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      # Optional: SECRET_KEY, SESSION_TTL_DAYS, INVITE_TTL_DAYS, MAX_ARTIFACT_BYTES
+    volumes:
+      - data:/data
+    # Longer than the server's own 10 s drain, so shutdown finishes cleanly.
+    stop_grace_period: 15s
+
+volumes:
+  data:

@@ -2,9 +2,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Navigate, useSearchParams } from "react-router";
 import { api, type Invite, type Role, type User } from "../api";
-import { Badge, Button, CopyButton, Empty, ErrorBox, PageHeader, Spinner, Tabs, Time } from "../components/ui";
-import { dateTime } from "../format";
-import { useAudit, useInvites, useMe, useUsers } from "../queries";
+import { Badge, Button, ConfirmDialog, CopyButton, Empty, ErrorBox, PageHeader, Spinner, Tabs, Time } from "../components/ui";
+import { bytes, dateTime, pluralize } from "../format";
+import { useAudit, useInvites, useMe, useSystem, useUsers } from "../queries";
 
 function UsersTab() {
   const { data: me } = useMe();
@@ -218,7 +218,130 @@ function AuditTab() {
   );
 }
 
-type Tab = "users" | "invites" | "audit";
+function uptime(seconds: number): string {
+  if (seconds < 3600) return `${Math.max(1, Math.round(seconds / 60))} min`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} h`;
+  return `${Math.round(seconds / 86400)} days`;
+}
+
+function SystemTab() {
+  const system = useSystem();
+  const qc = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+  const cleanup = useMutation({
+    mutationFn: () => api.post<{ blobs: number; bytes: number }>("/admin/storage/cleanup", { dryRun: false }),
+    onSuccess: () => {
+      setConfirming(false);
+      void qc.invalidateQueries({ queryKey: ["system"] });
+      void qc.invalidateQueries({ queryKey: ["audit"] });
+    },
+  });
+  if (system.isPending) return <Spinner />;
+  if (system.isError) return <ErrorBox error={system.error} />;
+  const { app, counts, storage } = system.data;
+  return (
+    <div className="stack settings-stack">
+      <section className="card card-pad">
+        <h2>Backup</h2>
+        <p className="muted">
+          Downloads a <code>.tar.gz</code> with a consistent snapshot of the database, every stored file it references and the preview signing key. The app
+          keeps running while it's made. It holds password hashes and all content, so store it somewhere private.
+        </p>
+        <a className="btn btn-primary" href="/api/admin/backup" download>
+          Download backup
+        </a>
+        <p className="muted small">
+          To restore, stop the app, extract the archive into an empty data directory (<code>tar -xzf backup.tar.gz -C /data</code>) and start it again.
+        </p>
+      </section>
+
+      <section className="card card-pad">
+        <h2>Storage</h2>
+        <dl className="stats">
+          <div>
+            <dt>Database</dt>
+            <dd>{bytes(storage.databaseBytes)}</dd>
+          </div>
+          <div>
+            <dt>Stored files</dt>
+            <dd>
+              {bytes(storage.blobBytes)} <span className="muted small">in {pluralize(storage.blobCount, "file")}</span>
+            </dd>
+          </div>
+          <div>
+            <dt>Artifacts</dt>
+            <dd>
+              {counts.artifacts} <span className="muted small">with {pluralize(counts.versions, "version")}</span>
+            </dd>
+          </div>
+          <div>
+            <dt>Projects · users</dt>
+            <dd>
+              {counts.projects} · {counts.users}
+            </dd>
+          </div>
+        </dl>
+        {storage.unreferencedCount > 0 ? (
+          <>
+            <p>
+              {storage.unreferencedCount === 1
+                ? `1 stored file (${bytes(storage.unreferencedBytes)}) belongs to no version, usually because its project was deleted. Removing it can't affect any artifact.`
+                : `${storage.unreferencedCount} stored files (${bytes(storage.unreferencedBytes)}) belong to no version, usually because their project was deleted. Removing them can't affect any artifact.`}
+            </p>
+            <Button variant="danger" onClick={() => setConfirming(true)}>
+              Remove unused files
+            </Button>
+          </>
+        ) : (
+          <p className="muted small">Every stored file belongs to a version; nothing to clean up.</p>
+        )}
+      </section>
+
+      <section className="card card-pad">
+        <h2>About</h2>
+        <dl className="stats">
+          <div>
+            <dt>App</dt>
+            <dd>{app.version}</dd>
+          </div>
+          <div>
+            <dt>Node.js</dt>
+            <dd>{app.node}</dd>
+          </div>
+          <div>
+            <dt>SQLite · schema</dt>
+            <dd>
+              {app.sqlite} · v{app.schemaVersion}
+            </dd>
+          </div>
+          <div>
+            <dt>Up for</dt>
+            <dd>{uptime(app.uptimeSeconds)}</dd>
+          </div>
+        </dl>
+        <p className="muted small">
+          Data directory: <code>{app.dataDir}</code>
+        </p>
+      </section>
+
+      <ConfirmDialog
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        onConfirm={() => cleanup.mutate()}
+        title="Remove unused files?"
+        confirmLabel={`Remove ${pluralize(storage.unreferencedCount, "file")}`}
+        busy={cleanup.isPending}
+        error={cleanup.error}
+      >
+        <p>
+          This permanently deletes {bytes(storage.unreferencedBytes)} of files that no artifact version uses. Backups you've already taken keep their copies.
+        </p>
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+type Tab = "users" | "invites" | "audit" | "system";
 
 export function AdminPage() {
   const { data: me } = useMe();
@@ -228,7 +351,7 @@ export function AdminPage() {
   return (
     <div className="page">
       <PageHeader title="Admin">
-        <p className="muted">Manage who can use this workspace and review what changed.</p>
+        <p className="muted">Manage who can use this workspace, review what changed, and take backups.</p>
       </PageHeader>
       <Tabs
         label="Admin sections"
@@ -238,12 +361,14 @@ export function AdminPage() {
           { id: "users", label: "Users" },
           { id: "invites", label: "Invites" },
           { id: "audit", label: "Audit log" },
+          { id: "system", label: "System" },
         ]}
       />
       <div className="tab-panel">
         {tab === "users" && <UsersTab />}
         {tab === "invites" && <InvitesTab />}
         {tab === "audit" && <AuditTab />}
+        {tab === "system" && <SystemTab />}
       </div>
     </div>
   );

@@ -144,6 +144,12 @@ export interface AuditEntry {
   createdAt: string;
 }
 
+export interface SystemReport {
+  app: { version: string; node: string; sqlite: string; schemaVersion: number; uptimeSeconds: number; dataDir: string };
+  counts: { users: number; projects: number; artifacts: number; versions: number };
+  storage: { databaseBytes: number; blobCount: number; blobBytes: number; unreferencedCount: number; unreferencedBytes: number };
+}
+
 export interface TagCount {
   name: string;
   count: number;
