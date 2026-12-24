@@ -16,6 +16,7 @@ import { SaveDocumentDialog } from "../components/SaveDocumentDialog";
 import { SourceView } from "../components/SourceView";
 import { TagInput } from "../components/TagInput";
 import {
+  Badge,
   Button,
   ConfirmDialog,
   CopyButton,
@@ -34,6 +35,7 @@ import { bytes, dateTime, TYPE_LABELS } from "../format";
 import { invalidateDocuments, useDocument, useDocumentText, useComments, useContent, useMe, usePreviewLink, useProject, useVersions } from "../queries";
 import { Comments } from "../components/Comments";
 import { ShareDialog } from "../components/ShareDialog";
+import { SummaryCard } from "../components/SummaryCard";
 
 type Tab = "preview" | "source" | "history" | "diff" | "comments";
 
@@ -374,6 +376,10 @@ export function DocumentPage() {
     mutationFn: () => api.post(`${paths.document(p, a)}/restore`),
     onSuccess: () => invalidateDocuments(qc),
   });
+  const publish = useMutation({
+    mutationFn: () => api.patch(paths.document(p, a), { draft: false }),
+    onSuccess: () => invalidateDocuments(qc),
+  });
 
   if (query.isPending) return <Spinner />;
   if (query.isError) {
@@ -417,6 +423,7 @@ export function DocumentPage() {
         title={
           <>
             {doc.title} <TypeBadge type={doc.type} />
+            {doc.draft && <Badge tone="warn">Draft</Badge>}
           </>
         }
         crumbs={[
@@ -475,6 +482,16 @@ export function DocumentPage() {
           )}
         </div>
       )}
+      {doc.draft && !doc.deleted && (
+        <div className="banner banner-warn" role="status">
+          This is a draft. Check its title, description, tags and summary, then publish it.
+          {canEdit && (
+            <Button size="sm" variant="primary" onClick={() => publish.mutate()} busy={publish.isPending}>
+              Publish
+            </Button>
+          )}
+        </div>
+      )}
       {pinned && (
         <div className="banner" role="status">
           You're viewing v{selected}, an older version.
@@ -483,6 +500,8 @@ export function DocumentPage() {
           </Button>
         </div>
       )}
+
+      {version && !doc.deleted && <SummaryCard project={p} doc={doc} version={version} canEdit={canEdit} engines={me?.engines} />}
 
       <Tabs
         label="Document views"

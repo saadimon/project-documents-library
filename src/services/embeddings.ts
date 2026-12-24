@@ -12,8 +12,9 @@
 import { now, transaction } from "../db/index.js";
 import { all, one, run, type Param } from "../db/query.js";
 import type { DocumentRow, VersionRow } from "./documents.js";
+import { networkReason, startWorker, type Worker } from "../lib/background.js";
 import type { Ctx } from "./context.js";
-import { documentText } from "./text.js";
+import { indexText } from "./text.js";
 
 const CHUNK_CHARS = 1500;
 const CHUNK_OVERLAP = 200;
@@ -71,17 +72,6 @@ export async function embed(ctx: Ctx, inputs: string[], kind: "document" | "quer
   return [...body.data].sort((a, b) => a.index - b.index).map((d) => normalize(d.embedding));
 }
 
-/** fetch only says "fetch failed"; the useful code (ECONNREFUSED, ENOTFOUND…) is nested in its cause. */
-function networkReason(err: unknown): string {
-  let e = err as { name?: string; code?: string; cause?: unknown; errors?: unknown[] } | undefined;
-  while (e) {
-    if (e.code) return e.code;
-    if (e.name === "TimeoutError") return "timed out";
-    e = (e.errors?.[0] ?? e.cause) as typeof e;
-  }
-  return (err as Error).message;
-}
-
 function normalize(v: number[]): Float32Array {
   let norm = 0;
   for (const x of v) norm += x * x;
@@ -129,7 +119,7 @@ export async function indexPending(ctx: Ctx): Promise<number> {
   const pending = all<DocumentRow>(ctx.db, `SELECT a.* ${PENDING_SQL} ORDER BY a.updated_at DESC LIMIT ?`, model, BATCH_DOCUMENTS);
   for (const a of pending) {
     const v = one<VersionRow>(ctx.db, "SELECT * FROM document_versions WHERE document_id = ? AND version = ?", a.id, a.latest_version);
-    const chunks = chunkText(a.title, a.description, v ? documentText(ctx, a.type, v.mime_type, v.blob_hash) : "");
+    const chunks = chunkText(a.title, a.description, v ? indexText(ctx, a.type, v.mime_type, v.blob_hash) : "");
     const vectors = await embed(ctx, chunks, "document");
     // The document may have changed while we waited; the stored source then won't
     // match its updated_at, and the next pass embeds it again.
@@ -152,7 +142,7 @@ export async function indexPending(ctx: Ctx): Promise<number> {
   return pending.length;
 }
 
-let lastError: { message: string; at: string } | null = null;
+let worker: Worker | null = null;
 
 /** For Admin → System. */
 export function embeddingStatus(ctx: Ctx) {
@@ -166,39 +156,14 @@ export function embeddingStatus(ctx: Ctx) {
     indexed: count("SELECT COUNT(*) AS n FROM embedding_state e JOIN documents a ON a.id = e.document_id WHERE a.deleted_at IS NULL AND e.model = ?", model),
     pending: count(`SELECT COUNT(*) AS n ${PENDING_SQL}`, model),
     chunks: count("SELECT COUNT(*) AS n FROM document_chunks c JOIN embedding_state e ON e.document_id = c.document_id WHERE e.model = ?", model),
-    lastError,
+    lastError: worker?.lastError ?? null,
   };
 }
 
-/**
- * Runs indexPending in the background: quickly while there is a backlog, every few
- * seconds when idle, and backing off up to five minutes while the server is unreachable.
- */
+/** Embeds new and changed documents in the background; see startWorker. */
 export function startEmbeddingIndexer(ctx: Ctx): () => void {
-  const IDLE_MS = 5_000;
-  let delay = IDLE_MS;
-  let timer: NodeJS.Timeout | undefined;
-  let stopped = false;
-  const tick = async () => {
-    try {
-      const done = await indexPending(ctx);
-      if (lastError) console.log("Embeddings server reachable again; indexing resumed");
-      lastError = null;
-      delay = done > 0 ? 0 : IDLE_MS;
-    } catch (err) {
-      const message = (err as Error).message;
-      if (!lastError) console.warn(`Semantic indexing paused: ${message}`);
-      lastError = { message, at: now() };
-      delay = Math.min(Math.max(delay * 2, 15_000), 5 * 60_000);
-    }
-    if (!stopped) timer = setTimeout(tick, delay);
-  };
-  timer = setTimeout(tick, 1_000);
-  timer.unref();
-  return () => {
-    stopped = true;
-    clearTimeout(timer);
-  };
+  worker = startWorker("Semantic indexing", async () => (await indexPending(ctx)) > 0, 5_000);
+  return () => worker?.stop();
 }
 
 export interface VectorHit {

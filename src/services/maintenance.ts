@@ -10,6 +10,7 @@ import { tarGz, type TarEntry } from "../lib/tar.js";
 import { audit } from "./audit.js";
 import { embeddingStatus } from "./embeddings.js";
 import { extractionStatus } from "./extract.js";
+import { summaryStatus } from "./summaries.js";
 import { pendingUploadHashes } from "./uploads.js";
 import type { Actor, Ctx } from "./context.js";
 import { requireAdmin, requireWritable } from "./users.js";
@@ -83,6 +84,7 @@ export function systemReport(ctx: Ctx, actor: Actor) {
     },
     semanticSearch: embeddingStatus(ctx),
     textExtraction: extractionStatus(ctx),
+    summaries: summaryStatus(ctx),
     storage: {
       databaseBytes: fileSize(dbFile) + fileSize(`${dbFile}-wal`),
       blobCount: blobs.count,
@@ -110,6 +112,7 @@ export function cleanupStorage(ctx: Ctx, actor: Actor, opts: { dryRun: boolean }
     for (const b of orphans) {
       ctx.blobs.delete(b.hash);
       run(ctx.db, "DELETE FROM extracted_text WHERE blob_hash = ?", b.hash);
+      run(ctx.db, "DELETE FROM summaries WHERE blob_hash = ?", b.hash);
     }
     tmpFiles = ctx.blobs.sweepTmp(STALE_TMP_MS);
     audit(ctx, actor, "storage.cleanup", "system", null, { blobs: orphans.length, bytes, tmpFiles });

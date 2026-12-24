@@ -41,7 +41,59 @@ export interface Me {
   hasPassword: boolean;
   /** The connected single sign-on account, when SSO is configured and connected. */
   sso: { email: string | null; connectedAt: string; lastLoginAt: string | null } | null;
+  /** The person's own Claude API key: only its last characters are ever sent. */
+  claude: ClaudeSettings;
+  /** Which models can write summaries and fill in forms for this person. */
+  engines: Engines;
 }
+
+export const CLAUDE_MODELS = [
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (fast, cheapest)" },
+  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+  { id: "claude-opus-5-5", label: "Claude Opus 5.5 (most capable)" },
+] as const;
+export type ClaudeModel = (typeof CLAUDE_MODELS)[number]["id"];
+
+export type ClaudeSettings =
+  | { configured: false }
+  | { configured: true; hint: string; model: ClaudeModel; usable: boolean; updatedAt: string };
+
+export interface Engines {
+  local: { model: string; visionModel: string } | null;
+  claude: { model: string } | null;
+}
+export type EngineChoice = "claude" | "local";
+
+export type SummaryState = (
+  | { state: "done"; summary: string; description: string; model: string; createdAt: string }
+  | { state: "failed"; error: string; model: string }
+  | { state: "waiting" | "unavailable" | "queued" | "missing" | "none" }
+) & { running: string | null; lastError: string | null };
+
+export interface Suggestion {
+  title: string;
+  description: string;
+  tags: string[];
+}
+
+/** A background job of the person's, shown as a notification. */
+export interface Activity {
+  id: string;
+  kind: "draft" | "summary";
+  title: string;
+  ref: string;
+  project: string;
+  slug: string;
+  state: "running" | "done" | "failed";
+  message: string;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export type SuggestionJob =
+  | { state: "running"; step: string }
+  | { state: "done"; suggestion: Suggestion; model: string }
+  | { state: "failed"; error: string };
 
 export interface AuthStatus {
   needsSetup: boolean;
@@ -88,6 +140,8 @@ export interface DocumentSummary {
   createdBy: Person;
   updatedAt: string;
   deleted: boolean;
+  /** Saved straight away while a model fills in its details, or awaiting review. */
+  draft: boolean;
   /** Present for text searches: the best-matching passage, split into matched and plain parts. */
   snippet?: { text: string; match: boolean }[];
   /** With semantic search on: whether this hit matched the words, the meaning, or both. */
@@ -207,6 +261,14 @@ export interface SystemReport {
     waiting: number;
     lastError: { message: string; at: string } | null;
   };
+  summaries: {
+    local: { server: string; model: string; visionModel: string } | null;
+    done: number;
+    failed: number;
+    waiting: number;
+    running: number;
+    lastError: { message: string; at: string } | null;
+  };
 }
 
 export interface TagCount {
@@ -220,6 +282,9 @@ export interface SearchResult {
 }
 
 export interface SaveBody {
+  draft?: boolean;
+  /** With draft: who fills in what was left empty, in the background. */
+  autofill?: EngineChoice;
   title?: string;
   slug?: string;
   type?: DocumentType;
@@ -325,6 +390,8 @@ export type TextState =
   | { state: "done"; kind: Extraction; method: string; text: string; extractedAt: string }
   | { state: "failed"; kind: Extraction; method: string; error: string };
 export type Extraction = "pdf" | "office" | "ocr" | "transcript";
+/** GET …/text: the text read from a version, and where its summary stands. */
+export type TextResponse = TextState & { summary: SummaryState };
 
 /** Fetches raw document content as text. */
 export async function fetchContent(p: string, a: string, v?: number): Promise<string> {

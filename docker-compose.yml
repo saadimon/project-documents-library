@@ -29,6 +29,12 @@ services:
       # and start with --profile transcribe.
       TRANSCRIBE_URL: ${TRANSCRIBE_URL:-}
       TRANSCRIBE_MODEL: ${TRANSCRIBE_MODEL:-}
+      # Summaries and form autofill with a local model: set LLM_URL=http://ollama:11434 and start
+      # with --profile summaries (then: docker compose exec ollama ollama pull gemma3:4b).
+      # People can also use their own Claude API key (Settings) or Claude through MCP, with no setup here.
+      LLM_URL: ${LLM_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_VISION_MODEL: ${LLM_VISION_MODEL:-}
       # Largest upload in bytes (default 1 GiB).
       MAX_DOCUMENT_BYTES: ${MAX_DOCUMENT_BYTES:-}
       # Optional: SECRET_KEY, SESSION_TTL_DAYS, INVITE_TTL_DAYS
@@ -37,11 +43,12 @@ services:
     # Longer than the server's own 10 s drain, so shutdown finishes cleanly.
     stop_grace_period: 15s
 
-  # Optional embeddings server for semantic search; only started with --profile semantic.
-  # Not published on the host: the app reaches it as http://ollama:11434.
+  # Optional model server: embeddings for semantic search (--profile semantic) and a local model
+  # for summaries (--profile summaries). Not published on the host: the app reaches it as
+  # http://ollama:11434.
   ollama:
     image: ollama/ollama:latest
-    profiles: [semantic]
+    profiles: [semantic, summaries]
     restart: unless-stopped
     volumes:
       - ollama:/root/.ollama

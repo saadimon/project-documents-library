@@ -46,3 +46,27 @@ export function documentText(ctx: Ctx, type: DocumentType, mimeType: string, blo
   const row = extractedRow(ctx, blobHash);
   return row?.status === "done" ? row.text.slice(0, TEXT_MAX_CHARS) : "";
 }
+
+export interface SummaryRow {
+  status: "done" | "failed";
+  summary: string;
+  description: string;
+  model: string;
+  error: string | null;
+  created_at: string;
+}
+
+export function summaryRow(ctx: Ctx, blobHash: string): SummaryRow | undefined {
+  return one<SummaryRow>(ctx.db, "SELECT status, summary, description, model, error, created_at FROM summaries WHERE blob_hash = ?", blobHash);
+}
+
+/**
+ * What search indexes for a version: a generated description and summary first, so a
+ * photo or a recording is found by what it shows or says, then the document's own text.
+ */
+export function indexText(ctx: Ctx, type: DocumentType, mimeType: string, blobHash: string): string {
+  const row = summaryRow(ctx, blobHash);
+  const generated = row?.status === "done" ? [row.description, row.summary].filter(Boolean).join("\n\n") : "";
+  const text = documentText(ctx, type, mimeType, blobHash);
+  return generated && text ? `${generated}\n\n${text}` : generated || text;
+}

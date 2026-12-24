@@ -6,10 +6,11 @@ import { promisify } from "node:util";
 import { now, transaction } from "../db/index.js";
 import { all, one, run, type Param } from "../db/query.js";
 import { OFFICE_MIME_TYPES, extractionFor, isTextual, type Extraction } from "../lib/document-types.js";
+import { TransientError, networkReason, startWorker, type Worker } from "../lib/background.js";
 import { officeText } from "../lib/office.js";
 import type { DocumentRow } from "./documents.js";
 import type { Ctx } from "./context.js";
-import { indexDocument } from "./search.js";
+import { reindexFile } from "./search.js";
 import { extractedRow } from "./text.js";
 
 /**
@@ -36,7 +37,7 @@ const MAX_ERROR_CHARS = 500;
  * concat playlist naming other files on the server (the secret key, the database), which
  * ffmpeg would read and the transcript would leak.
  */
-const MEDIA_DEMUXERS =
+export const MEDIA_DEMUXERS =
   "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,asf,flv,mpegts,mpeg,mp3,aac,wav,w64,flac,ogg,aiff,caf,amr";
 
 interface Tools {
@@ -64,7 +65,7 @@ export function detectTools(): Tools {
 }
 
 /** Whether this server can extract text of a kind right now. */
-function canExtract(ctx: Ctx, kind: Extraction): boolean {
+export function canExtract(ctx: Ctx, kind: Extraction): boolean {
   const t = detectTools();
   switch (kind) {
     case "pdf":
@@ -78,10 +79,7 @@ function canExtract(ctx: Ctx, kind: Extraction): boolean {
   }
 }
 
-/** A failure worth retrying later (the Whisper server is down), as opposed to a bad file. */
-class TransientError extends Error {}
-
-async function tool(cmd: string, args: string[], timeoutMs: number): Promise<string> {
+export async function tool(cmd: string, args: string[], timeoutMs: number): Promise<string> {
   try {
     const { stdout } = await run$(cmd, args, { timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024, killSignal: "SIGKILL" });
     return stdout;
@@ -97,7 +95,7 @@ async function tool(cmd: string, args: string[], timeoutMs: number): Promise<str
   }
 }
 
-async function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
+export async function withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pdl-extract-"));
   try {
     return await fn(dir);
@@ -144,8 +142,7 @@ async function transcribe(ctx: Ctx, file: string): Promise<string> {
     try {
       res = await fetch(url, { method: "POST", body: form, signal: AbortSignal.timeout(6 * 60 * 60_000) });
     } catch (err) {
-      const cause = (err as { cause?: { code?: string } }).cause;
-      throw new TransientError(`Can't reach ${new URL(url).host}${cause?.code ? ` (${cause.code})` : ""}`);
+      throw new TransientError(`Can't reach ${new URL(url).host} (${networkReason(err)})`);
     }
     if (res.status >= 500 || res.status === 429) throw new TransientError(`${new URL(url).host} answered ${res.status}`);
     if (!res.ok) throw new Error(`Transcription failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
@@ -178,7 +175,7 @@ const LANES: Record<"media" | "documents", Extraction[]> = {
 type Lane = keyof typeof LANES;
 
 /** SQL matching the MIME types of the given kinds, over v (document_versions). */
-function mimeCondition(kinds: Extraction[]): { sql: string; params: Param[] } {
+export function mimeCondition(kinds: Extraction[]): { sql: string; params: Param[] } {
   const parts: string[] = [];
   const params: Param[] = [];
   for (const kind of kinds) {
@@ -218,17 +215,9 @@ function store(ctx: Ctx, hash: string, row: { method: string; status: "done" | "
       row.error,
       now(),
     );
-    // Every live document showing this file: search picks up the text now, semantic search on its next pass.
-    const docs = all<DocumentRow>(
-      ctx.db,
-      `SELECT d.* FROM documents d JOIN document_versions v ON v.document_id = d.id AND v.version = d.latest_version
-       WHERE v.blob_hash = ? AND d.deleted_at IS NULL`,
-      hash,
-    );
-    for (const d of docs) {
-      indexDocument(ctx, d);
-      run(ctx.db, "DELETE FROM embedding_state WHERE document_id = ?", d.id);
-    }
+    // A summary written before this text existed (its tool was missing then) is out of date.
+    run(ctx.db, "DELETE FROM summaries WHERE blob_hash = ?", hash);
+    reindexFile(ctx, hash);
   });
 }
 
@@ -254,34 +243,36 @@ export async function extractNext(ctx: Ctx, lane: Lane): Promise<boolean> {
   return true;
 }
 
-let lastError: { message: string; at: string } | null = null;
-
-/** Runs both lanes in the background, backing off while the Whisper server is unreachable. */
-export function startExtractor(ctx: Ctx): () => void {
-  const IDLE_MS = 3_000;
-  const timers: NodeJS.Timeout[] = [];
-  let stopped = false;
-  for (const lane of Object.keys(LANES) as Lane[]) {
-    let delay = IDLE_MS;
-    const tick = async () => {
-      try {
-        const worked = await extractNext(ctx, lane);
-        if (lane === "media" && lastError) console.log("Transcription server reachable again");
-        if (lane === "media") lastError = null;
-        delay = worked ? 0 : IDLE_MS;
-      } catch (err) {
-        const message = (err as Error).message;
-        if (!lastError) console.warn(`Transcription paused: ${message}`);
-        lastError = { message, at: now() };
-        delay = Math.min(Math.max(delay * 2, 15_000), 5 * 60_000);
-      }
-      if (!stopped) timers.push(setTimeout(tick, delay).unref());
-    };
-    timers.push(setTimeout(tick, 1_000).unref());
+/**
+ * A file's text now, for form autofill: read by the same tools and stored the same way as in
+ * the background, so the queue never reads this file again. Empty when there is none to read.
+ */
+export async function ensureText(ctx: Ctx, hash: string, mime: string): Promise<string> {
+  const kind = extractionFor(mime);
+  if (!kind) return "";
+  const known = extractedRow(ctx, hash);
+  if (known) return known.status === "done" ? known.text : "";
+  if (!canExtract(ctx, kind)) return "";
+  try {
+    const { text, method } = await extract(ctx, kind, ctx.blobs.pathFor(hash));
+    store(ctx, hash, { method, status: "done", text, error: null });
+    return text;
+  } catch (err) {
+    if (err instanceof TransientError) throw err;
+    store(ctx, hash, { method: kind, status: "failed", text: "", error: (err as Error).message.slice(0, MAX_ERROR_CHARS) });
+    return "";
   }
+}
+
+let media: Worker | null = null;
+
+/** Runs both lanes in the background; the media lane pauses while the Whisper server is unreachable. */
+export function startExtractor(ctx: Ctx): () => void {
+  media = startWorker("Transcription", () => extractNext(ctx, "media"));
+  const documents = startWorker("Text extraction", () => extractNext(ctx, "documents"));
   return () => {
-    stopped = true;
-    timers.forEach(clearTimeout);
+    media?.stop();
+    documents.stop();
   };
 }
 
@@ -303,7 +294,7 @@ export function extractionStatus(ctx: Ctx) {
     pending: pendingCount(ctx, enabled),
     /** Files waiting for a tool this server doesn't have. */
     waiting: pendingCount(ctx, disabled),
-    lastError,
+    lastError: media?.lastError ?? null,
   };
 }
 

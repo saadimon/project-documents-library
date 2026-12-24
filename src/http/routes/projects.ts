@@ -4,6 +4,9 @@ import { DOCUMENT_TYPE_NAMES } from "../../lib/document-types.js";
 import { badRequest } from "../../lib/errors.js";
 import { fileResponse } from "../../lib/file-response.js";
 import { textState } from "../../services/extract.js";
+import { engineFor } from "../../services/claude-keys.js";
+import { requestSummary, summaryState } from "../../services/summaries.js";
+import { fillDraft } from "../../services/suggest.js";
 import * as documents from "../../services/documents.js";
 import { searchDocuments, type SearchFilters } from "../../services/search.js";
 import type { Ctx } from "../../services/context.js";
@@ -31,6 +34,7 @@ const saveSchema = z.object({
     .regex(/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i, "must be a MIME type like text/html")
     .optional(),
   filename: z.string().max(255).optional(),
+  draft: z.boolean().optional(),
   message: z.string().max(1000).optional(),
 });
 
@@ -155,9 +159,22 @@ export function projectRoutes(ctx: Ctx) {
   });
 
   /** Create a new document. The slug is derived from the title unless given. */
+  /**
+   * With `autofill`, a model fills in what was left empty (title, description, tags) in the
+   * background and writes the summary; the person follows it in their notifications.
+   */
   app.post("/:project/documents", async (c) => {
-    const input = await body(c, saveSchema);
-    const saved = documents.saveDocument(ctx, actorOf(c), c.req.param("project"), input, "create");
+    const { autofill, ...input } = await body(c, saveSchema.extend({ autofill: z.enum(["claude", "local"]).optional() }));
+    const actor = actorOf(c);
+    if (autofill) engineFor(ctx, actor, autofill); // refuse before saving if it can't run
+    const saved = documents.saveDocument(ctx, actor, c.req.param("project"), input, "create");
+    if (autofill) {
+      fillDraft(ctx, actor, saved.project, saved.slug, autofill, {
+        title: !!input.title?.trim(),
+        description: !!input.description?.trim(),
+        tags: !!input.tags?.length,
+      });
+    }
     return c.json({ document: saved }, 201);
   });
 
@@ -188,6 +205,7 @@ export function projectRoutes(ctx: Ctx) {
         type: documentType.optional(),
         description: z.string().max(5000).optional(),
         sourceUrl: sourceUrl.optional(),
+        draft: z.boolean().optional(),
       }),
     );
     return c.json({
@@ -256,7 +274,16 @@ export function projectRoutes(ctx: Ctx) {
   app.get("/:project/documents/:document/text", (c) => {
     const q = query(c, z.object({ v: z.coerce.number().int().positive().optional() }));
     const { version, blobHash } = documents.getContent(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), q.v);
-    return c.json(textState(ctx, version.mimeType, blobHash));
+    return c.json({ ...textState(ctx, version.mimeType, blobHash), summary: summaryState(ctx, version.mimeType, blobHash) });
+  });
+
+  /** Summarizes a version now with the engine the person picks (their Claude, or the local model). */
+  app.post("/:project/documents/:document/summary", async (c) => {
+    const input = await body(c, z.object({ engine: z.enum(["claude", "local"]), version: z.number().int().positive().optional() }));
+    return c.json(
+      { summary: requestSummary(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), input.version, input.engine) },
+      202,
+    );
   });
 
   /** A short-lived signed link that renders this document on the preview origin. */

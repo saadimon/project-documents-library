@@ -3,6 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { publicUser, type Ctx } from "../../services/context.js";
 import { AppError } from "../../lib/errors.js";
+import * as claude from "../../services/claude-keys.js";
 import * as oidc from "../../services/oidc.js";
 import * as users from "../../services/users.js";
 import { actorOf, SESSION_COOKIE, type C, type Env } from "../env.js";
@@ -73,7 +74,23 @@ export function authRoutes(ctx: Ctx) {
       readOnly: actor.readOnly,
       hasPassword: actor.user.password_hash !== "",
       sso: oidc.identityOf(ctx, actor),
+      claude: claude.claudeSettings(ctx, actor),
+      engines: claude.engineChoices(ctx, actor),
     });
+  });
+
+  /** The person's own Claude API key, for the summaries and autofill they ask for. Never sent back. */
+  app.put("/me/claude", async (c) => {
+    const input = await body(
+      c,
+      z.object({ apiKey: z.string().trim().min(20).max(300).optional(), model: z.enum(claude.CLAUDE_MODELS) }),
+    );
+    return c.json({ claude: await claude.setClaudeKey(ctx, actorOf(c), input) });
+  });
+
+  app.delete("/me/claude", (c) => {
+    claude.removeClaudeKey(ctx, actorOf(c));
+    return c.body(null, 204);
   });
 
   app.patch("/me", async (c) => {

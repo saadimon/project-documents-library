@@ -8,6 +8,7 @@ import { BlobStore } from "./storage/blobs.js";
 import { embeddingsEnabled, startEmbeddingIndexer } from "./services/embeddings.js";
 import { detectTools, startExtractor } from "./services/extract.js";
 import { purgeExpiredOAuth } from "./services/oauth.js";
+import { startSummarizer } from "./services/summaries.js";
 import { purgeExpiredUploads } from "./services/uploads.js";
 import { purgeExpiredSessions } from "./services/users.js";
 import type { Ctx } from "./services/context.js";
@@ -40,11 +41,14 @@ const stopExtractor = startExtractor(ctx);
 const tools = detectTools();
 const missing = Object.entries(tools).filter(([, ok]) => !ok).map(([name]) => name);
 console.log(`Text extraction: ${missing.length ? `missing ${missing.join(", ")}` : "pdftotext, Tesseract and ffmpeg found"}; transcription ${config.transcription ? `at ${config.transcription.url}` : "off (TRANSCRIBE_URL unset)"}`);
+const stopSummarizer = startSummarizer(ctx);
+console.log(`Summaries: ${config.llm ? `${config.llm.model}${config.llm.visionModel !== config.llm.model ? ` and ${config.llm.visionModel}` : ""} at ${config.llm.url}` : "local model off (LLM_URL unset)"}; people's own Claude keys and MCP always available`);
 
 function shutdown(signal: string) {
   console.log(`${signal} received, shutting down`);
   stopIndexer();
   stopExtractor();
+  stopSummarizer();
   let open = 2;
   const done = () => {
     if (--open > 0) return;

@@ -20,7 +20,7 @@ import {
   type ShareLink,
   type SystemReport,
   type TagCount,
-  type TextState,
+  type TextResponse,
   type User,
   type Version,
 } from "./api";
@@ -105,9 +105,15 @@ export function useContent(project: string, slug: string, version: number | unde
 export function useDocumentText(project: string, slug: string, version: number, enabled: boolean) {
   return useQuery({
     queryKey: ["text", project, slug, version],
-    queryFn: () => api.get<TextState>(`${paths.document(project, slug)}/text?v=${version}`),
+    queryFn: () => api.get<TextResponse>(`${paths.document(project, slug)}/text?v=${version}`),
     enabled,
-    refetchInterval: (q) => (q.state.data?.state === "pending" ? 4000 : false),
+    // While text is being read or a summary written, check back; a local model can take minutes.
+    refetchInterval: (q) => {
+      const d = q.state.data;
+      if (!d) return false;
+      if (d.state === "pending" || d.summary.running || d.summary.state === "waiting") return 4000;
+      return d.summary.state === "queued" ? 15_000 : false;
+    },
   });
 }
 

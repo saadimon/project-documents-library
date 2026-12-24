@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
-import { api, ssoStartUrl, type ApiToken, type Connection } from "../api";
+import { api, CLAUDE_MODELS, ssoStartUrl, type ApiToken, type ClaudeModel, type ClaudeSettings, type Connection } from "../api";
 import { Badge, Button, ConfirmDialog, CopyButton, ErrorBox, Field, PageHeader, Spinner, Time } from "../components/ui";
 import { useAuthStatus, useConnections, useMe, useTokens } from "../queries";
 
@@ -133,6 +133,103 @@ function SingleSignOn({ name }: { name: string }) {
         </>
       )}
     </section>
+  );
+}
+
+/** The person's own Claude API key, used for the summaries and autofill they ask for. */
+function Claude({ settings }: { settings: ClaudeSettings }) {
+  const qc = useQueryClient();
+  const [apiKey, setApiKey] = useState("");
+  const [model, setModel] = useState<ClaudeModel>(settings.configured ? settings.model : "claude-haiku-5-5");
+  const [removing, setRemoving] = useState(false);
+  const refresh = () => void qc.invalidateQueries({ queryKey: ["me"] });
+  const save = useMutation({
+    mutationFn: () => api.put("/auth/me/claude", { model, ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) }),
+    onSuccess: () => {
+      setApiKey("");
+      refresh();
+    },
+  });
+  const remove = useMutation({
+    mutationFn: () => api.delete("/auth/me/claude"),
+    onSuccess: () => {
+      setRemoving(false);
+      refresh();
+    },
+  });
+  const changed = apiKey.trim() !== "" || (settings.configured && model !== settings.model);
+  return (
+    <form
+      className="card card-pad form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+    >
+      <h2>Claude</h2>
+      <p className="muted">
+        Add an API key from the{" "}
+        <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener noreferrer">
+          Claude Console
+        </a>{" "}
+        to have Claude summarize documents and fill in the new-document form for you. It's used only for what you ask, and
+        billed to that Console account; a claude.ai subscription can't be used here. Your Claude can also summarize
+        documents through the MCP connector, with no key.
+      </p>
+      {settings.configured && (
+        <p>
+          Key ending in <code>{settings.hint}</code>, added <Time iso={settings.updatedAt} />.
+          {!settings.usable && <strong> It can't be read since the server's secret key changed: enter it again.</strong>}
+        </p>
+      )}
+      <Field label={settings.configured ? "Replace the key" : "API key"} hint="Stored encrypted. It's never shown again, not even to admins.">
+        {(id) => (
+          <input
+            id={id}
+            className="input"
+            type="password"
+            autoComplete="off"
+            placeholder="sk-ant-…"
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+            required={!settings.configured}
+          />
+        )}
+      </Field>
+      <Field label="Model" hint="Haiku is plenty for summaries and costs a fraction of a cent per document.">
+        {(id) => (
+          <select id={id} className="input" value={model} onChange={(e) => setModel(e.target.value as ClaudeModel)}>
+            {CLAUDE_MODELS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
+      <ErrorBox error={save.error ?? remove.error} />
+      <div className="form-actions">
+        {settings.configured && (
+          <Button variant="ghost" onClick={() => setRemoving(true)}>
+            Remove key
+          </Button>
+        )}
+        <Button type="submit" variant="primary" busy={save.isPending} disabled={!changed}>
+          {settings.configured ? "Save" : "Check and save key"}
+        </Button>
+      </div>
+      <ConfirmDialog
+        open={removing}
+        title="Remove your Claude API key?"
+        confirmLabel="Remove"
+        danger
+        busy={remove.isPending}
+        onConfirm={() => remove.mutate()}
+        onClose={() => setRemoving(false)}
+      >
+        Summaries you ask for will use the server's local model, if it has one.
+      </ConfirmDialog>
+    </form>
   );
 }
 
@@ -351,6 +448,7 @@ export function SettingsPage() {
         <Profile />
         {me.via === "session" && <Password />}
         {me.via === "session" && status.data?.sso && <SingleSignOn name={status.data.sso.name} />}
+        {me.via === "session" && <Claude settings={me.claude} />}
         {me.via === "session" && <Tokens />}
         {me.via === "session" && <ConnectedApps />}
       </div>

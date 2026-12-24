@@ -117,6 +117,10 @@ export function isTextual(mimeType: string): boolean {
   );
 }
 
+/** isTextual as SQL, over v (document_versions). */
+export const TEXTUAL_SQL =
+  "(v.mime_type LIKE 'text/%' OR v.mime_type = 'application/json' OR v.mime_type LIKE '%+xml' OR v.mime_type LIKE '%+json')";
+
 /**
  * How text is extracted from a binary format, for search: by reading a PDF's text layer
  * (with OCR for scanned pages), unzipping Office XML, OCR on images, or transcribing sound.

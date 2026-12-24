@@ -307,4 +307,31 @@ export const migrations: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+
+  // 8: Summaries and descriptions written by a language model, for reading and for search;
+  // each user's own Claude API key, which runs the summaries and autofill they ask for; and
+  // drafts, saved straight away while a model fills in their details.
+  `
+  ALTER TABLE documents ADD COLUMN draft INTEGER NOT NULL DEFAULT 0;
+
+  -- Keyed by content like extracted_text: a file is summarized once, whichever versions hold it.
+  CREATE TABLE summaries (
+    blob_hash   TEXT PRIMARY KEY,
+    status      TEXT NOT NULL CHECK (status IN ('done', 'failed')),
+    summary     TEXT NOT NULL DEFAULT '',  -- what it says: documents, transcripts
+    description TEXT NOT NULL DEFAULT '',  -- what it shows: images, video frames
+    model       TEXT NOT NULL,           -- who wrote it: a model name, or Claude through MCP
+    error       TEXT,
+    created_at  TEXT NOT NULL
+  );
+
+  -- A table of its own, so the key never travels with the user rows read on every request.
+  CREATE TABLE claude_keys (
+    user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    sealed_key TEXT NOT NULL,  -- AES-256-GCM under a key derived from SECRET_KEY
+    key_hint   TEXT NOT NULL,  -- the last characters, so people can tell their keys apart
+    model      TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];

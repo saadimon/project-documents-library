@@ -34,6 +34,12 @@ export interface Config {
    */
   transcription: { url: string; model: string } | null;
   /**
+   * Summaries of documents and descriptions of images and video, and filling in the upload
+   * form: an OpenAI-compatible chat server (Ollama, llama.cpp, LM Studio, vLLM) with a text
+   * model and a vision model, which may be the same one. null: no summaries.
+   */
+  llm: { url: string; model: string; visionModel: string } | null;
+  /**
    * Single sign-on through an OpenID Connect provider (Authentik, Authelia, Keycloak,
    * Pocket ID, Google…), registered as a confidential client. null: passwords only.
    */
@@ -74,6 +80,13 @@ function oidcConfig(): Config["oidc"] {
   // Issuers are compared exactly with the ID token's iss claim, so keep the value as given
   // apart from a trailing slash, which providers disagree on.
   return { issuer: url("OIDC_ISSUER", issuer), clientId, clientSecret, name: str("OIDC_NAME") ?? "SSO" };
+}
+
+function llmConfig(): Config["llm"] {
+  const base = str("LLM_URL");
+  if (!base) return null;
+  const model = str("LLM_MODEL") ?? "gemma3:4b";
+  return { url: url("LLM_URL", base), model, visionModel: str("LLM_VISION_MODEL") ?? model };
 }
 
 /** Reads the signing key from DATA_DIR/secret.key, creating it on first start. */
@@ -124,6 +137,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     transcription: str("TRANSCRIBE_URL")
       ? { url: url("TRANSCRIBE_URL", str("TRANSCRIBE_URL")!), model: str("TRANSCRIBE_MODEL") ?? "whisper-1" }
       : null,
+    llm: llmConfig(),
     oidc: oidcConfig(),
     webDir: path.resolve(str("WEB_DIR") ?? path.join(here, "web")),
     ...overrides,

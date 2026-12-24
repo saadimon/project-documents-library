@@ -27,6 +27,8 @@ export interface DocumentRow {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  /** 1 while the details are being filled in or await review; shown to everyone, marked Draft. */
+  draft: number;
 }
 
 export interface VersionRow {
@@ -57,6 +59,8 @@ export interface SaveInput {
   mimeType?: string | undefined;
   filename?: string | undefined;
   message?: string | undefined;
+  /** Create it as a draft. Saving a new version leaves a document's draft state alone. */
+  draft?: boolean | undefined;
 }
 
 /**
@@ -131,6 +135,7 @@ function detail(ctx: Ctx, project: ProjectRow, a: DocumentRow) {
     createdAt: a.created_at,
     updatedAt: a.updated_at,
     deleted: a.deleted_at !== null,
+    draft: a.draft === 1,
   };
 }
 
@@ -231,12 +236,13 @@ export function saveDocument(
         created_at: ts,
         updated_at: ts,
         deleted_at: null,
+        draft: input.draft ? 1 : 0,
       };
       run(
         ctx.db,
         `INSERT INTO documents (id, project_id, slug, title, type, description, source_url,
-           latest_version, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+           latest_version, created_by, created_at, updated_at, draft)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
         document.id,
         document.project_id,
         document.slug,
@@ -247,6 +253,7 @@ export function saveDocument(
         document.created_by,
         ts,
         ts,
+        document.draft,
       );
       insertVersion(ctx, actor, document, hash, blob.size, mimeType, filename, input.message, ts);
     }
@@ -412,6 +419,8 @@ export function updateDocument(
     type?: DocumentType | undefined;
     description?: string | undefined;
     sourceUrl?: string | null | undefined;
+    /** false publishes a draft. */
+    draft?: boolean | undefined;
   },
 ) {
   const { project, document } = loadDocument(ctx, actor, projectSlug, slug, "editor");
@@ -422,21 +431,24 @@ export function updateDocument(
     type: patch.type ?? document.type,
     description: patch.description?.trim() ?? document.description,
     source_url: patch.sourceUrl === undefined ? document.source_url : patch.sourceUrl,
+    draft: patch.draft === undefined ? document.draft : patch.draft ? 1 : 0,
     updated_at: now(),
   };
   transaction(ctx.db, () => {
     run(
       ctx.db,
-      "UPDATE documents SET title = ?, type = ?, description = ?, source_url = ?, updated_at = ? WHERE id = ?",
+      "UPDATE documents SET title = ?, type = ?, description = ?, source_url = ?, draft = ?, updated_at = ? WHERE id = ?",
       next.title,
       next.type,
       next.description,
       next.source_url,
+      next.draft,
       next.updated_at,
       next.id,
     );
     indexDocument(ctx, next);
-    audit(ctx, actor, "document.update", "document", next.id, patch);
+    const published = document.draft === 1 && next.draft === 0;
+    audit(ctx, actor, published ? "document.publish" : "document.update", "document", next.id, patch);
   });
   return detail(ctx, project, next);
 }

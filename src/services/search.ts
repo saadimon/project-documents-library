@@ -7,7 +7,7 @@ import type { Actor, Ctx } from "./context.js";
 import { loadProject, VISIBLE_SQL, visibleParams } from "./projects.js";
 import { tagsOf } from "./tags.js";
 import { embed, embeddingsEnabled, minSimilarity, vectorSearch } from "./embeddings.js";
-import { documentText } from "./text.js";
+import { indexText } from "./text.js";
 import { userSummary } from "./users.js";
 
 /**
@@ -17,7 +17,7 @@ import { userSummary } from "./users.js";
 
 /**
  * (Re)indexes a document's title, description and latest content. Deleted documents are
- * dropped. Extraction calls this again once a file's text has been read.
+ * dropped. reindexFile calls it again once a file's text has been read or summarized.
  */
 export function indexDocument(ctx: Ctx, a: DocumentRow): void {
   removeFromIndex(ctx, a.id);
@@ -28,7 +28,7 @@ export function indexDocument(ctx: Ctx, a: DocumentRow): void {
     a.id,
     a.latest_version,
   );
-  const text = v ? documentText(ctx, a.type, v.mime_type, v.blob_hash) : "";
+  const text = v ? indexText(ctx, a.type, v.mime_type, v.blob_hash) : "";
   run(
     ctx.db,
     "INSERT INTO documents_fts (document_id, title, description, content) VALUES (?, ?, ?, ?)",
@@ -37,6 +37,23 @@ export function indexDocument(ctx: Ctx, a: DocumentRow): void {
     a.description,
     text,
   );
+}
+
+/**
+ * After text about a file arrives (extracted, or a generated summary): every live document
+ * showing it is re-indexed for keyword search now, and for semantic search on its next pass.
+ */
+export function reindexFile(ctx: Ctx, blobHash: string): void {
+  const docs = all<DocumentRow>(
+    ctx.db,
+    `SELECT d.* FROM documents d JOIN document_versions v ON v.document_id = d.id AND v.version = d.latest_version
+     WHERE v.blob_hash = ? AND d.deleted_at IS NULL`,
+    blobHash,
+  );
+  for (const d of docs) {
+    indexDocument(ctx, d);
+    run(ctx.db, "DELETE FROM embedding_state WHERE document_id = ?", d.id);
+  }
 }
 
 export function removeFromIndex(ctx: Ctx, documentId: string): void {
@@ -148,6 +165,7 @@ function toItem(ctx: Ctx, r: ResultRow, snippet: SnippetSegment[] | null, match?
     createdBy: userSummary(ctx, r.created_by),
     updatedAt: r.updated_at,
     deleted: r.deleted_at !== null,
+    draft: r.draft === 1,
     ...(snippet ? { snippet } : {}),
     ...(match ? { match } : {}),
   };

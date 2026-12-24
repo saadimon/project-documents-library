@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router";
 import { api } from "./api";
+import { ActivityToasts } from "./components/ActivityToasts";
 import { Button, Spinner } from "./components/ui";
 import { useAuthStatus, useMe } from "./queries";
 import { AdminPage } from "./pages/Admin";
@@ -92,6 +93,7 @@ function Layout() {
       <main id="main" className="content">
         <Outlet />
       </main>
+      <ActivityToasts />
     </div>
   );
 }

@@ -238,7 +238,7 @@ function SystemTab() {
   });
   if (system.isPending) return <Spinner />;
   if (system.isError) return <ErrorBox error={system.error} />;
-  const { app, counts, storage, semanticSearch: semantic, textExtraction: text } = system.data;
+  const { app, counts, storage, semanticSearch: semantic, textExtraction: text, summaries } = system.data;
   const yes = (ok: boolean, what: string) => (ok ? <Badge tone="ok">On</Badge> : <span className="muted small">{what}</span>);
   return (
     <div className="stack settings-stack">
@@ -390,6 +390,55 @@ function SystemTab() {
         {text.lastError && (
           <p className="error-box">
             Transcription paused: {text.lastError.message}, last tried <Time iso={text.lastError.at} />. It retries on its own.
+          </p>
+        )}
+      </section>
+
+      <section className="card card-pad">
+        <h2>Summaries</h2>
+        <p className="muted small">
+          Summaries of what documents say and descriptions of what images and videos show. The local model writes them in the
+          background; people can also ask their own Claude, with an API key in Settings or through the MCP connector.
+        </p>
+        <dl className="stats">
+          <div>
+            <dt>Local model</dt>
+            <dd>
+              {summaries.local ? (
+                <>
+                  <Badge tone="ok">On</Badge>{" "}
+                  <span className="muted small">
+                    {summaries.local.model}
+                    {summaries.local.visionModel !== summaries.local.model && ` and ${summaries.local.visionModel}`} at{" "}
+                    {summaries.local.server}
+                  </span>
+                </>
+              ) : (
+                yes(false, "Off: set LLM_URL")
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Written</dt>
+            <dd>{summaries.done}</dd>
+          </div>
+          <div>
+            <dt>{summaries.local ? "Waiting" : "Without a summary"}</dt>
+            <dd>{summaries.waiting}</dd>
+          </div>
+          <div>
+            <dt>Being written</dt>
+            <dd>{summaries.running}</dd>
+          </div>
+          <div>
+            <dt>Failed</dt>
+            <dd>{summaries.failed}</dd>
+          </div>
+        </dl>
+        {summaries.lastError && (
+          <p className="error-box">
+            Summaries paused: {summaries.lastError.message}, last tried <Time iso={summaries.lastError.at} />. It
+            retries on its own.
           </p>
         )}
       </section>

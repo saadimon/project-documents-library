@@ -1544,3 +1544,116 @@ a.btn {
   margin-top: 8px;
   accent-color: var(--accent);
 }
+
+/* Generated summary above the document tabs */
+.summary-card {
+  margin-bottom: 16px;
+}
+.summary-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.summary-title {
+  font-size: 0.95rem;
+  margin: 0;
+}
+.summary-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.summary-text {
+  margin: 10px 0 0;
+  line-height: 1.55;
+  max-width: 75ch;
+}
+.summary-status {
+  margin: 8px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* "Fill in from file" row in the new-document dialog */
+.autofill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.autofill .input-sm {
+  width: auto;
+}
+
+/* Notifications for background work: drafts being filled in, summaries being written */
+.toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 8px;
+  width: min(360px, calc(100vw - 32px));
+}
+.toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.12);
+}
+.toast .spinner {
+  flex: none;
+  margin-top: 3px;
+}
+.toast-icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #fff;
+  margin-top: 1px;
+}
+.toast-done .toast-icon {
+  background: var(--ok);
+}
+.toast-failed .toast-icon {
+  background: var(--danger);
+}
+.toast-body {
+  flex: 1;
+  min-width: 0;
+}
+.toast-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.toast-message {
+  font-size: 0.85rem;
+  color: var(--text-2);
+}
+.toast-close {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.toast-more {
+  text-align: right;
+}

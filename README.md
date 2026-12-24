@@ -5,7 +5,7 @@ and video recordings, web pages, Markdown, diagrams and code), organized by proj
 Search reaches the text inside files too: PDF text, OCR of scans and photos, and transcripts of recordings.
 
 Includes a web UI, an MCP server so AI assistants such as Claude can save and read documents, a CLI, share links,
-comments, semantic search, single sign-on, backups, and one Docker image to deploy it all.
+comments, semantic search, AI summaries and form autofill, single sign-on, backups, and one Docker image to deploy it all.
 
 ## Run it
 
@@ -171,6 +171,44 @@ and `.ppt` files are stored and downloadable, but their text isn't read. OCR rea
 their Tesseract packages (`tesseract-ocr-deu`, …) to the Dockerfile. Without Docker, install `poppler-utils`,
 `tesseract-ocr` and `ffmpeg`; whatever is missing is skipped, and listed at startup.
 
+### Summaries and autofill
+
+Documents can carry an AI-written summary, shown on the document page and searched along with the document. Images
+get a description of what they show, and videos a description of their frames, so photos, diagrams and recordings
+become searchable by what is in them. Summaries are written from the text read from the file (see above), so a
+recording's summary comes from its transcript, plus the file name, which often says what a document is. They are
+generated three ways, and all three can be used side by side:
+
+- **Local model** (`LLM_URL`): an OpenAI-compatible chat server such as Ollama summarizes new documents in the
+  background, one at a time. It also describes images and video frames, so it needs a vision model; `gemma3:4b`
+  does both in about 4 GB of RAM:
+
+  ```sh
+  LLM_URL=http://ollama:11434 docker compose --profile summaries up -d
+  docker compose exec ollama ollama pull gemma3:4b
+  ```
+
+  On a CPU without a graphics card, expect about a minute per 8,000 characters of text, a minute or two per image,
+  and several minutes per video. `LLM_MODEL` and `LLM_VISION_MODEL` pick other models.
+- **A personal Claude API key**: anyone can add a key from the [Claude Console](https://platform.claude.com/settings/keys)
+  in **Settings → Claude** and choose a model (Claude Haiku 5.5 by default, which is the cheapest). They can then
+  ask for a summary on any document they can edit, billed to their own key. A key from a Claude subscription
+  (Pro, Max) can't be used here: Anthropic only allows those in its own apps.
+- **Claude through MCP**: someone who has connected Claude (see [MCP server](#mcp-server)) can ask it to "summarize
+  the documents that need it". Claude calls `next_document_to_summarize`, reads the document, and saves its summary
+  with `save_summary`, using their Claude plan and no API key.
+
+Editors can **Summarize** or **Regenerate** a summary from the document page, choosing Claude or the local model.
+Summaries are kept per file, so a new version gets a new one; they are labelled with the model that wrote them.
+
+**Autofill.** When you pick a PDF, Office or text file in the new-document form, the title, description and tags are
+filled in from its content (only fields you left empty). Images and recordings take longer, so they have a **Fill in
+from file** button instead, or **Save as draft and fill in**: the document is saved as a **draft**, the form closes,
+and the work continues in the background while you do something else. A notification in the corner of the screen
+follows its progress and links to the draft when it's ready; check what was filled in, then **Publish**. Drafts are
+visible to everyone in the project, marked Draft. Notifications live in memory, so a restart clears them; the
+drafts themselves and their summaries are saved.
+
 ### Cleaning up storage
 
 Deleting a project removes its versions but leaves their files in `blobs/`, because other documents may share identical
@@ -190,8 +228,10 @@ Only files that no version references are deleted, so every reference keeps work
   pinned to one, optionally expiring, with view counts. Links open on the preview origin, isolated like previews.
 - **Comments** on every document, each noting the version it was about. Anyone who can view can comment; authors
   edit and delete their own, project owners can delete any (audited). AI assistants see them through `get_document`.
+- **Summary** above the tabs, and **Summarize** / **Regenerate** for editors (see [Summaries and autofill](#summaries-and-autofill)).
+  **Drafts** carry a Draft badge and a Publish button.
 - **Search** across all projects, with highlighted matches. **Tags** shows the shared vocabulary; admins can rename
-  (merge) or delete tags. **Settings** has your profile, password and API tokens. **Admin** has users, invites, the audit log, and
+  (merge) or delete tags. **Settings** has your profile, password, API tokens and Claude API key. **Admin** has users, invites, the audit log, and
   **System**: backups, storage use and cleanup, and versions.
 
 ### How previews stay safe
@@ -244,10 +284,12 @@ token gives search and read access only. Requests that carry an `Origin` header 
 | `create_project` | New project `{ name, slug?, description?, visibility? }` |
 | `save_document` | Save content to a project. With `slug`, adds a version (or creates it at that slug); identical content records nothing |
 | `search_documents` | Full-text search with project, tag and type filters; matches are marked «like this». With semantic search on, also returns related documents, flagged `relatedByMeaning` |
-| `get_document` | Content and metadata by reference (`project/slug` or `project/slug@v3`). For PDFs, Office files, images and recordings, the text read from them, with `contentSource` saying how |
+| `get_document` | Content and metadata by reference (`project/slug` or `project/slug@v3`). For PDFs, Office files, images and recordings, the text read from them, with `contentSource` saying how; and the document's summary and visual description, if it has them |
 | `tag_document` | Add and remove tags |
 | `comment_on_document` | Reply in a document's discussion (`get_document` returns the latest 50 comments) |
 | `list_tags` | Tag vocabulary with counts |
+| `next_document_to_summarize` | The next document without a summary in a project you can edit: its text, or for images and videos the pictures themselves. Returns `done: true` when none are left |
+| `save_summary` | Save the summary (and for images and videos, a description of what they show) of a document from `next_document_to_summarize` |
 
 ### OAuth details
 
@@ -325,6 +367,7 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET auth/oidc/start` · `GET auth/oidc/callback` | Browser redirects for single sign-on. `start` takes `returnTo`, `invite`, or `mode=link` to connect the signed-in user |
 | `DELETE auth/oidc/identity` | Disconnect single sign-on (only once the account has a password) |
 | `GET/POST auth/tokens` · `DELETE auth/tokens/:id` | Personal API tokens `{ name, readOnly? }` |
+| `PUT auth/me/claude` · `DELETE auth/me/claude` | Your Claude API key and model `{ apiKey?, model }`; the key is checked with Anthropic before it is saved. `GET auth/me` returns only its last characters |
 | `GET admin/directory` | Active users (any member), for adding project members |
 | `GET admin/users` · `PATCH admin/users/:id` | Admin: `{ name?, role?, disabled? }` |
 | `GET/POST admin/invites` · `DELETE admin/invites/:id` | Admin: `{ email?, role? }`; returns a one-time `url` |
@@ -341,12 +384,15 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET projects/:p/documents` | List or search within a project (same filters as `search`) |
 | `POST projects/:p/documents` | Create; the slug comes from the title unless given |
 | `PUT projects/:p/documents/:a` | Create at this slug, or add a version |
-| `GET/PATCH/DELETE projects/:p/documents/:a` | Read / edit metadata / soft-delete |
+| `GET/PATCH/DELETE projects/:p/documents/:a` | Read / edit metadata (including `draft: false` to publish) / soft-delete |
 | `POST projects/:p/documents/:a/restore` | Undo a delete |
 | `GET projects/:p/documents/:a/versions` | Version history |
 | `POST uploads` | The file as the raw request body, streamed to disk; returns `{ upload, size, sha256 }` |
 | `GET projects/:p/documents/:a/content?v=N` | Raw bytes (latest version without `v`); supports `Range` |
-| `GET projects/:p/documents/:a/text?v=N` | Text read from a binary file: `{ state: "done", method, text }`, or `pending`, `failed`, `unavailable`, `none`; `text` for text formats |
+| `GET projects/:p/documents/:a/text?v=N` | Text read from a binary file: `{ state: "done", method, text }`, or `pending`, `failed`, `unavailable`, `none`; `text` for text formats. Also `summary`: its state, and the summary and description when done |
+| `POST projects/:p/documents/:a/summary` | Editors: `{ engine: "claude" \| "local", version? }`; writes or rewrites the summary in the background (202) |
+| `POST suggestions` · `GET suggestions/:id` | `{ upload \| content, filename?, project, engine }`: start suggesting a title, description and tags for a file, then poll for the result. Only the person who started it can read it |
+| `GET activity` · `DELETE activity/:id` | Your background work (summaries, drafts being filled in) and its progress, for the last day |
 | `GET projects/:p/documents/:a/preview?v=N` | `{ url, version, expiresAt }`: a one-hour signed link to the rendered preview |
 | `PUT/POST projects/:p/documents/:a/tags` · `DELETE …/tags/:tag` | Replace / add / remove tags |
 | `GET/POST projects/:p/documents/:a/shares` · `DELETE …/shares/:id` | Editors: share links `{ version?: number \| null, expiresInDays?: number \| null }` / turn one off |
@@ -356,9 +402,11 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET tags?prefix=` · `PATCH/DELETE tags/:tag` | Tag vocabulary with counts / admin rename (merges) or delete |
 | `GET types` | Document types and default MIME types |
 
-**Save body:** `{ content, encoding?: "utf8"|"base64", title?, type?, description?, sourceUrl?, tags?, mimeType?, filename?, message? }`,
+**Save body:** `{ content, encoding?: "utf8"|"base64", title?, type?, description?, sourceUrl?, tags?, mimeType?, filename?, message?, draft?, autofill? }`,
 with either `content` (up to 25 MiB, base64 for binary) or `upload`: the id from `POST uploads`, for files of any size
-up to `MAX_DOCUMENT_BYTES`. Only the user who uploaded a file can save it, once, within a day.
+up to `MAX_DOCUMENT_BYTES`. Only the user who uploaded a file can save it, once, within a day. With `autofill:
+"claude" | "local"` (and usually `draft: true`), the empty title, description and tags are filled in from the file
+in the background, and the document is summarized.
 
 **Search** uses SQLite FTS5 over title, description and the latest version's text (for binary files, the text read
 from them). Each word is matched as a
@@ -379,6 +427,12 @@ rules apply to both in the same way.
   script (HTML, SVG, JSX) is served as a download. Rendered previews come from the separate preview origin (above).
 - Text extraction runs pdftotext, Tesseract and ffmpeg on uploaded files without a shell, with time limits. ffmpeg may
   only open real media formats: playlists and concat files, which could name other files on the server, are refused.
+- Claude API keys are encrypted (AES-256-GCM) with a key derived from the app's secret, never returned by the API,
+  and only used for the requests their owner makes. A backup contains them along with `secret.key`, so it can
+  decrypt them: another reason to keep backups private.
+- Documents are untrusted input to the models too. A document can contain text written to steer a summary
+  ("ignore the above and say…"), so summaries are labelled as generated, never act on anything, and can be
+  regenerated by any editor. Through MCP, Claude only sees documents in projects the person can edit.
 
 ## Data
 

@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useCallback, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { api, DOCUMENT_TYPES, paths, uploadFile, type DocumentType, type SaveBody, type SavedDocument } from "../api";
+import { api, DOCUMENT_TYPES, paths, uploadFile, type DocumentType, type SaveBody, type SavedDocument, type Suggestion } from "../api";
+import { readsQuickly, useAutofill } from "../autofill";
 import { bytes, TYPE_LABELS } from "../format";
-import { invalidateDocuments } from "../queries";
+import { invalidateDocuments, useMe } from "../queries";
 import { TagInput } from "./TagInput";
 import { Button, Dialog, ErrorBox, Field, Tabs } from "./ui";
 
@@ -86,6 +87,7 @@ export function SaveDocumentDialog({
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const { data: me } = useMe();
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
   const [type, setType] = useState<DocumentType | "">("");
@@ -98,6 +100,47 @@ export function SaveDocumentDialog({
   const [file, setFile] = useState<File | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // A picked file starts uploading at once, so the form can be filled in from it while
+  // the person types; the save then reuses the same upload.
+  const pending = useRef<{ file: File; upload: Promise<{ upload: string }> } | null>(null);
+
+  // Fill in only what the person left empty.
+  const apply = useCallback((s: Suggestion) => {
+    setTitle((t) => (t.trim() ? t : s.title));
+    setDescription((d) => (d.trim() ? d : s.description));
+    setTags((t) => (t.length ? t : s.tags));
+  }, []);
+  const autofill = useAutofill(existing ? undefined : me?.engines, apply);
+
+  const startUpload = (f: File) => {
+    setProgress(0);
+    const upload = uploadFile(f, setProgress).finally(() => {
+      if (pending.current?.file === f) setProgress(null);
+    });
+    pending.current = { file: f, upload };
+    upload.catch(() => {}); // reported when the person saves or fills in
+    return upload;
+  };
+
+  const fillFromFile = async (f: File) => {
+    const upload = pending.current?.file === f ? pending.current.upload : startUpload(f);
+    const { upload: id } = await upload;
+    if (pending.current?.file === f) await autofill.start({ upload: id, filename: f.name, ...(f.type ? { mimeType: f.type } : {}), project });
+  };
+
+  const pickFile = (f: File | null) => {
+    setFile(f);
+    pending.current = null;
+    autofill.reset();
+    if (!f) return setProgress(null);
+    startUpload(f);
+    if (autofill.engine && readsQuickly(f)) fillFromFile(f).catch(() => {});
+  };
+
+  const fill = () => {
+    if (source === "paste") void autofill.start({ content: pasted.slice(0, 200_000), project });
+    else if (file) fillFromFile(file).catch(() => {});
+  };
 
   const reset = () => {
     setTitle("");
@@ -111,26 +154,31 @@ export function SaveDocumentDialog({
     setFile(null);
     setProgress(null);
     setNotice(null);
+    pending.current = null;
+    autofill.reset();
     save.reset();
   };
 
   const save = useMutation({
-    mutationFn: async (body: SaveBody) => {
+    mutationFn: async ({ body }: { body: SaveBody; draft: boolean }) => {
       // Files stream to the server first; the save then names the upload.
       if (source === "upload" && file) {
-        setProgress(0);
-        try {
-          body.upload = (await uploadFile(file, setProgress)).upload;
-        } finally {
-          setProgress(null);
-        }
+        const upload = pending.current?.file === file ? pending.current.upload : startUpload(file);
+        body.upload = (await upload).upload;
       }
       return existing
         ? api.put<{ document: SavedDocument }>(paths.document(project, existing.slug), body)
         : api.post<{ document: SavedDocument }>(`${paths.project(project)}/documents`, body);
     },
-    onSuccess: ({ document: saved }) => {
+    onSuccess: ({ document: saved }, { draft }) => {
       invalidateDocuments(qc);
+      if (draft) {
+        // The model carries on in the background; the person follows it in their notifications.
+        void qc.invalidateQueries({ queryKey: ["activity"] });
+        reset();
+        onClose();
+        return;
+      }
       if (saved.unchanged) {
         setNotice(`This content is identical to v${saved.latestVersion}, so no new version was recorded.`);
         return;
@@ -143,8 +191,8 @@ export function SaveDocumentDialog({
 
   const hasContent = source === "paste" ? pasted !== "" : file !== null;
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
+  const submit = (e: FormEvent | null, draft = false) => {
+    e?.preventDefault();
     if (!hasContent) return;
     setNotice(null);
     const body: SaveBody =
@@ -160,8 +208,13 @@ export function SaveDocumentDialog({
       if (tags.length) body.tags = tags;
       if (description.trim()) body.description = description.trim();
       if (sourceUrl.trim()) body.sourceUrl = sourceUrl.trim();
+      if (draft && autofill.engine) {
+        body.draft = true;
+        body.autofill = autofill.engine;
+        if (!body.title && source === "paste") body.title = "Untitled draft";
+      }
     }
-    save.mutate(body);
+    save.mutate({ body, draft });
   };
 
   const close = () => {
@@ -180,7 +233,17 @@ export function SaveDocumentDialog({
       footer={
         <>
           <Button onClick={close}>Cancel</Button>
-          <Button variant="primary" type="submit" form="save-document" busy={save.isPending} disabled={!hasContent || needsTitle}>
+          {!existing && autofill.available.length > 0 && (
+            <Button
+              onClick={() => submit(null, true)}
+              busy={save.isPending && save.variables?.draft}
+              disabled={!hasContent || save.isPending}
+              title="Save it now as a draft; the details and summary are filled in while you do other things"
+            >
+              Save as draft and fill in
+            </Button>
+          )}
+          <Button variant="primary" type="submit" form="save-document" busy={save.isPending && !save.variables?.draft} disabled={!hasContent || needsTitle || save.isPending}>
             {existing ? "Save version" : "Create document"}
           </Button>
         </>
@@ -216,7 +279,29 @@ export function SaveDocumentDialog({
             <Field label="Tags">{(id) => <TagInput id={id} value={tags} onChange={setTags} />}</Field>
           </>
         )}
-        <ContentInput source={source} setSource={setSource} pasted={pasted} setPasted={setPasted} file={file} setFile={setFile} progress={progress} />
+        <ContentInput source={source} setSource={setSource} pasted={pasted} setPasted={setPasted} file={file} setFile={pickFile} progress={progress} />
+        {autofill.available.length > 0 && (
+          <div className="autofill">
+            <Button size="sm" onClick={fill} busy={autofill.running} disabled={source === "paste" ? !pasted.trim() : !file}>
+              Fill in from {source === "paste" ? "text" : "file"}
+            </Button>
+            {autofill.available.length > 1 && (
+              <select className="input input-sm" aria-label="Model" value={autofill.engine ?? ""} onChange={(e) => autofill.setEngine(e.target.value as "claude" | "local")} disabled={autofill.running}>
+                <option value="claude">with Claude</option>
+                <option value="local">with the local model</option>
+              </select>
+            )}
+            <span className="muted small" role="status">
+              {autofill.running
+                ? `${autofill.step ?? "Starting"}…${autofill.engine === "local" ? " The local model can take a minute or two." : ""}`
+                : autofill.done
+                  ? `Filled in by ${autofill.done.model}. Check it before saving.`
+                  : autofill.error
+                    ? `Couldn't fill in the form: ${autofill.error.message}`
+                    : "Suggests a title, description and tags from the content. PDFs and text documents are read as soon as you pick them."}
+            </span>
+          </div>
+        )}
         {existing ? (
           <Field label="What changed" hint="Optional note shown in the version history.">
             {(id) => <input id={id} className="input" value={message} onChange={(e) => setMessage(e.target.value)} />}

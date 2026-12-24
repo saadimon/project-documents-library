@@ -30,16 +30,21 @@ export async function createUpload(ctx: Ctx, actor: Actor, body: AsyncIterable<U
   return { upload: id, size, sha256: hash };
 }
 
-/** Takes an upload for a save. Call inside the save's transaction, so a failed save keeps it. */
-export function claimUpload(ctx: Ctx, actor: Actor, id: string): { blob_hash: string; size: number } {
+/** An upload of the actor's that hasn't expired. Someone else's looks the same as a missing one. */
+export function findUpload(ctx: Ctx, actor: Actor, id: string): { blob_hash: string; size: number } {
   const row = one<{ blob_hash: string; size: number; created_at: string }>(
     ctx.db,
     "SELECT blob_hash, size, created_at FROM uploads WHERE id = ? AND user_id = ?",
     id,
     actor.user.id,
   );
-  // Someone else's upload looks the same as a missing one.
   if (!row || Date.parse(row.created_at) < Date.now() - UPLOAD_TTL_MS) throw notFound("Upload");
+  return row;
+}
+
+/** Takes an upload for a save. Call inside the save's transaction, so a failed save keeps it. */
+export function claimUpload(ctx: Ctx, actor: Actor, id: string): { blob_hash: string; size: number } {
+  const row = findUpload(ctx, actor, id);
   run(ctx.db, "DELETE FROM uploads WHERE id = ?", id);
   return row;
 }

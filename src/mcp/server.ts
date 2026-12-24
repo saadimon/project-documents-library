@@ -5,7 +5,7 @@ import { AppError } from "../lib/errors.js";
 import type { Actor, Ctx } from "../services/context.js";
 import { authenticateAccessToken } from "../services/oauth.js";
 import { authenticateToken } from "../services/users.js";
-import { tools, type Tool } from "./tools.js";
+import { WithImages, tools, type Tool } from "./tools.js";
 
 /**
  * MCP over Streamable HTTP, stateless and JSON-only: every POST carries one JSON-RPC
@@ -81,6 +81,17 @@ async function callTool(ctx: Ctx, actor: Actor, params: Record<string, unknown> 
   }
   try {
     const value = await tool.run(ctx, actor, parsed.data);
+    if (value instanceof WithImages) {
+      return {
+        result: {
+          content: [
+            { type: "text", text: JSON.stringify(value.value, null, 2) },
+            ...value.images.map((i) => ({ type: "image", data: i.data.toString("base64"), mimeType: i.mime })),
+          ],
+          structuredContent: value.value,
+        },
+      };
+    }
     return {
       result: {
         content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }],
