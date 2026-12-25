@@ -1,13 +1,16 @@
 import { execFile, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { promisify } from "node:util";
 import { now, transaction } from "../db/index.js";
 import { all, one, run, type Param } from "../db/query.js";
 import { OFFICE_MIME_TYPES, extractionFor, isTextual, type Extraction } from "../lib/document-types.js";
 import { TransientError, networkReason, startWorker, type Worker } from "../lib/background.js";
 import { officeText } from "../lib/office.js";
+import { slowPost } from "../lib/slow-post.js";
 import type { DocumentRow } from "./documents.js";
 import type { Ctx } from "./context.js";
 import { reindexFile } from "./search.js";
@@ -134,19 +137,40 @@ async function transcribe(ctx: Ctx, file: string): Promise<string> {
     ).catch((err: Error) => {
       throw new Error(/does not contain any stream|matches no streams/i.test(err.message) ? "The file has no audio track" : err.message);
     });
-    const form = new FormData();
-    form.append("file", await fs.openAsBlob(wav, { type: "audio/wav" }), "audio.wav");
-    form.append("model", model);
-    form.append("response_format", "json");
-    let res: Response;
+    // Multipart by hand, streaming the WAV from disk: an hour of audio is over 100 MB.
+    const boundary = `pdl-${randomBytes(12).toString("hex")}`;
+    const field = (name: string, value: string) =>
+      `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`;
+    const head = Buffer.from(
+      field("model", model) + field("response_format", "json") +
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="audio.wav"\r\nContent-Type: audio/wav\r\n\r\n`,
+    );
+    const tail = Buffer.from(`\r\n--${boundary}--\r\n`);
+    const length = head.length + fs.statSync(wav).size + tail.length;
+    const stream = Readable.from((async function* () {
+      yield head;
+      yield* fs.createReadStream(wav);
+      yield tail;
+    })());
+    let res: { status: number; text: string };
     try {
-      res = await fetch(url, { method: "POST", body: form, signal: AbortSignal.timeout(6 * 60 * 60_000) });
+      res = await slowPost(
+        url,
+        { "content-type": `multipart/form-data; boundary=${boundary}`, "content-length": String(length) },
+        stream,
+        6 * 60 * 60_000,
+      );
     } catch (err) {
       throw new TransientError(`Can't reach ${new URL(url).host} (${networkReason(err)})`);
     }
     if (res.status >= 500 || res.status === 429) throw new TransientError(`${new URL(url).host} answered ${res.status}`);
-    if (!res.ok) throw new Error(`Transcription failed: ${res.status} ${(await res.text()).slice(0, 200)}`);
-    const body = (await res.json()) as { text?: unknown };
+    if (res.status < 200 || res.status > 299) throw new Error(`Transcription failed: ${res.status} ${res.text.slice(0, 200)}`);
+    let body: { text?: unknown };
+    try {
+      body = JSON.parse(res.text);
+    } catch {
+      throw new Error("The transcription server answered with something other than JSON");
+    }
     if (typeof body.text !== "string") throw new Error("The transcription server returned no text");
     return body.text.trim();
   });

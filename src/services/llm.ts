@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { z } from "zod";
 import { TransientError, networkReason } from "../lib/background.js";
+import { slowPost } from "../lib/slow-post.js";
 import type { Ctx } from "./context.js";
 
 /**
@@ -13,8 +14,11 @@ import type { Ctx } from "./context.js";
 
 export type Engine = { kind: "local" } | { kind: "claude"; apiKey: string; model: string };
 
-/** A slow CPU takes minutes over a long prompt; past this, the input is the problem. */
-const LOCAL_TIMEOUT_MS = 15 * 60_000;
+/**
+ * A slow CPU takes minutes over a long prompt or a video's frames, and a local server answers
+ * one request at a time, so this includes waiting behind others. Past it, something is wrong.
+ */
+const LOCAL_TIMEOUT_MS = 30 * 60_000;
 const CLAUDE_TIMEOUT_MS = 5 * 60_000;
 
 export interface Image {
@@ -89,34 +93,35 @@ async function localChat(ctx: Ctx, req: ChatRequest, json = false): Promise<stri
         ...req.images.map((i) => ({ type: "image_url", image_url: { url: `data:${i.mime};base64,${i.data.toString("base64")}` } })),
       ]
     : req.prompt;
-  let res: Response;
+  const payload = JSON.stringify({
+    model,
+    messages: [
+      { role: "system", content: req.system },
+      { role: "user", content },
+    ],
+    temperature: 0.2,
+    max_tokens: req.maxTokens,
+    ...(json ? { response_format: { type: "json_object" } } : {}),
+  });
+  let res: { status: number; text: string };
   try {
-    res = await fetch(`${url}/v1/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: req.system },
-          { role: "user", content },
-        ],
-        temperature: 0.2,
-        max_tokens: req.maxTokens,
-        ...(json ? { response_format: { type: "json_object" } } : {}),
-      }),
-      signal: AbortSignal.timeout(LOCAL_TIMEOUT_MS),
-    });
+    res = await slowPost(`${url}/v1/chat/completions`, { "content-type": "application/json" }, Buffer.from(payload), LOCAL_TIMEOUT_MS);
   } catch (err) {
     if ((err as Error).name === "TimeoutError") throw new Error(`${model} took longer than ${LOCAL_TIMEOUT_MS / 60_000} minutes`);
     throw new TransientError(`Can't reach ${host} (${networkReason(err)})`);
   }
-  if (!res.ok) {
-    const detail = (await res.text()).slice(0, 300);
+  if (res.status < 200 || res.status > 299) {
+    const detail = res.text.slice(0, 300);
     if (res.status === 404) throw new TransientError(`${host} has no model "${model}" (for Ollama: ollama pull ${model})`);
     if (res.status >= 500 || res.status === 429) throw new TransientError(`${host} answered ${res.status}: ${detail}`);
     throw new Error(`${model} refused the request: ${res.status} ${detail}`);
   }
-  const body = (await res.json()) as { choices?: { message?: { content?: unknown } }[] };
+  let body: { choices?: { message?: { content?: unknown } }[] };
+  try {
+    body = JSON.parse(res.text);
+  } catch {
+    throw new Error(`${host} answered with something other than JSON`);
+  }
   const text = body.choices?.[0]?.message?.content;
   if (typeof text !== "string") throw new Error(`${host} returned no text`);
   return text;
