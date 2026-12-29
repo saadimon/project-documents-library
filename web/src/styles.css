@@ -979,7 +979,8 @@ mark {
 .tabs {
   display: flex;
   gap: 2px;
-  border-bottom: 1px solid var(--border);
+  /* A shadow, not a border: tabs pulled over a border overflow by 1px, and overflow-x makes that scroll. */
+  box-shadow: inset 0 -1px var(--border);
   margin-bottom: 20px;
   overflow-x: auto;
 }
@@ -990,7 +991,6 @@ mark {
   font-weight: 550;
   color: var(--text-2);
   padding: 8px 12px;
-  margin-bottom: -1px;
   border-bottom: 2px solid transparent;
   cursor: pointer;
   white-space: nowrap;
