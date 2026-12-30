@@ -17,14 +17,20 @@ import { requireWritable } from "./users.js";
 export interface ClaudeModel {
   id: string;
   name: string;
+  /** The model family, such as "opus"; null when Anthropic names none. */
+  line: string | null;
 }
+
+/** Families from most to least capable: Anthropic's list doesn't rank them. One not here yet goes last. */
+const LINES = ["mythos", "fable", "opus", "sonnet", "haiku"];
+const rank = (m: ClaudeModel) => (m.line && LINES.includes(m.line) ? LINES.indexOf(m.line) : LINES.length);
 
 /**
  * The models a key can use, newest first, asked from Anthropic each time so new ones appear
  * without an app update. Leaves out those on their way to retirement and those that would
  * reject our requests (see llm.ts: low effort, JSON output, images). Listing costs nothing.
  */
-async function modelsFor(apiKey: string): Promise<(ClaudeModel & { line: string | null })[]> {
+async function modelsFor(apiKey: string): Promise<ClaudeModel[]> {
   const models = [];
   try {
     for await (const m of new Anthropic({ apiKey, maxRetries: 1, timeout: 20_000 }).models.list({ limit: 100 })) {
@@ -61,11 +67,11 @@ export function claudeSettings(ctx: Ctx, actor: Actor) {
   return { configured: true as const, hint: r.key_hint, model: r.model, usable, updatedAt: r.updated_at };
 }
 
-/** The models the actor's saved key can use, for the settings page. */
+/** The models the actor's saved key can use, for the settings page: by family, most capable first, newest first within each. */
 export async function claudeModels(ctx: Ctx, actor: Actor): Promise<ClaudeModel[]> {
   const engine = claudeEngine(ctx, actor);
   if (engine?.kind !== "claude") throw badRequest("Add your Claude API key in Settings first");
-  return (await modelsFor(engine.apiKey)).map(({ id, name }) => ({ id, name }));
+  return (await modelsFor(engine.apiKey)).sort((a, b) => rank(a) - rank(b));
 }
 
 /**

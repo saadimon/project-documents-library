@@ -396,7 +396,7 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `DELETE auth/oidc/identity` | Disconnect single sign-on (only once the account has a password) |
 | `GET/POST auth/tokens` · `DELETE auth/tokens/:id` | Personal API tokens `{ name, readOnly? }` |
 | `PUT auth/me/claude` · `DELETE auth/me/claude` | Your Claude API key and model `{ apiKey?, model? }`; the key is checked with Anthropic before it is saved. `GET auth/me` returns only its last characters |
-| `GET auth/me/claude/models` | The Claude models your saved key can use, newest first |
+| `GET auth/me/claude/models` | The Claude models your saved key can use, by family from most to least capable, newest first within each |
 | `GET admin/directory` | Active users (any member), for adding project members |
 | `GET admin/users` · `PATCH admin/users/:id` | Admin: `{ name?, role?, disabled? }` |
 | `GET/POST admin/invites` · `DELETE admin/invites/:id` | Admin: `{ email?, role? }`; returns a one-time `url` |

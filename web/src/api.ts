@@ -50,6 +50,7 @@ export interface Me {
 export interface ClaudeModel {
   id: string;
   name: string;
+  line: string | null;
 }
 
 export type ClaudeSettings =

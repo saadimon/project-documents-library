@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
-import { api, ssoStartUrl, type ApiToken, type ClaudeSettings, type Connection } from "../api";
+import { api, ssoStartUrl, type ApiToken, type ClaudeModel, type ClaudeSettings, type Connection } from "../api";
 import { Badge, Button, ConfirmDialog, CopyButton, ErrorBox, Field, PageHeader, Spinner, Time } from "../components/ui";
 import { useAuthStatus, useClaudeModels, useConnections, useMe, useTokens } from "../queries";
 
@@ -146,7 +146,11 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
   const models = useClaudeModels(settings.configured && settings.usable ? settings.hint : null);
   // The saved model stays listed while the others load, and after Anthropic stops offering it.
   const options = models.data ?? [];
-  const listed = options.some((m) => m.id === current) ? options : [{ id: current, name: current }, ...options];
+  const groups = new Map<string, ClaudeModel[]>();
+  for (const m of options) {
+    const family = m.line ? m.line[0]!.toUpperCase() + m.line.slice(1) : "Other";
+    groups.set(family, [...(groups.get(family) ?? []), m]);
+  }
   const [removing, setRemoving] = useState(false);
   const refresh = () => void qc.invalidateQueries({ queryKey: ["me"] });
   const save = useMutation({
@@ -211,7 +215,7 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
           label="Model"
           hint={
             <>
-              The list comes from Anthropic, newest first. Haiku is plenty for summaries and the cheapest; compare{" "}
+              Most capable first, straight from Anthropic. Haiku is plenty for summaries and the cheapest; compare{" "}
               <a href="https://claude.com/pricing#api" target="_blank" rel="noopener noreferrer">
                 prices
               </a>{" "}
@@ -221,10 +225,15 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
         >
           {(id) => (
             <select id={id} className="input" value={model} onChange={(e) => setPicked(e.target.value)}>
-              {listed.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
+              {!options.some((m) => m.id === current) && <option value={current}>{current}</option>}
+              {[...groups].map(([family, list]) => (
+                <optgroup key={family} label={family}>
+                  {list.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           )}
