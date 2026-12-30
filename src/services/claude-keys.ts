@@ -14,14 +14,38 @@ import { requireWritable } from "./users.js";
  * spends someone else's credit. Stored sealed under SECRET_KEY and never sent back.
  */
 
-/** Models offered, cheapest first. Haiku is plenty for summaries and form filling. */
-export const CLAUDE_MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"] as const;
-export type ClaudeModel = (typeof CLAUDE_MODELS)[number];
+export interface ClaudeModel {
+  id: string;
+  name: string;
+}
+
+/**
+ * The models a key can use, newest first, asked from Anthropic each time so new ones appear
+ * without an app update. Leaves out those on their way to retirement and those that would
+ * reject our requests (see llm.ts: low effort, JSON output, images). Listing costs nothing.
+ */
+async function modelsFor(apiKey: string): Promise<(ClaudeModel & { line: string | null })[]> {
+  const models = [];
+  try {
+    for await (const m of new Anthropic({ apiKey, maxRetries: 1, timeout: 20_000 }).models.list({ limit: 100 })) {
+      const can = m.capabilities;
+      if (m.lifecycle === "active" && can?.effort.low.supported && can.structured_outputs.supported && can.image_input.supported) {
+        models.push({ id: m.id, name: m.display_name, line: m.line });
+      }
+    }
+  } catch (err) {
+    if (err instanceof Anthropic.AuthenticationError) throw badRequest("Anthropic didn't accept this key. Copy it again from the Claude Console.");
+    if (err instanceof Anthropic.PermissionDeniedError) throw badRequest("This key can't list models. Check its workspace in the Claude Console.");
+    if (err instanceof Anthropic.APIError) throw badRequest("Couldn't get the list of models from Anthropic. Try again shortly.");
+    throw err;
+  }
+  return models;
+}
 
 interface KeyRow {
   sealed_key: string;
   key_hint: string;
-  model: ClaudeModel;
+  model: string;
   updated_at: string;
 }
 
@@ -37,22 +61,27 @@ export function claudeSettings(ctx: Ctx, actor: Actor) {
   return { configured: true as const, hint: r.key_hint, model: r.model, usable, updatedAt: r.updated_at };
 }
 
-/** Saves a key (checked with Anthropic first, which costs nothing) or changes the model of the saved one. */
-export async function setClaudeKey(ctx: Ctx, actor: Actor, input: { apiKey?: string | undefined; model: ClaudeModel }) {
+/** The models the actor's saved key can use, for the settings page. */
+export async function claudeModels(ctx: Ctx, actor: Actor): Promise<ClaudeModel[]> {
+  const engine = claudeEngine(ctx, actor);
+  if (engine?.kind !== "claude") throw badRequest("Add your Claude API key in Settings first");
+  return (await modelsFor(engine.apiKey)).map(({ id, name }) => ({ id, name }));
+}
+
+/**
+ * Saves a key or changes the model of the saved one, checking both with Anthropic first.
+ * With no model given, keeps the current one, or starts on the newest Haiku: the cheapest
+ * line, and plenty for summaries and form filling.
+ */
+export async function setClaudeKey(ctx: Ctx, actor: Actor, input: { apiKey?: string | undefined; model?: string | undefined }) {
   requireWritable(actor);
   const existing = row(ctx, actor.user.id);
   const apiKey = input.apiKey?.trim() || (existing ? unseal(ctx.config.secretKey, existing.sealed_key) : null);
   if (!apiKey) throw badRequest("Enter your Claude API key");
-  try {
-    await new Anthropic({ apiKey, maxRetries: 1, timeout: 20_000 }).models.retrieve(input.model);
-  } catch (err) {
-    if (err instanceof Anthropic.AuthenticationError) throw badRequest("Anthropic didn't accept this key. Copy it again from the Claude Console.");
-    if (err instanceof Anthropic.PermissionDeniedError || err instanceof Anthropic.NotFoundError) {
-      throw badRequest(`This key can't use ${input.model}. Check the key's workspace in the Claude Console.`);
-    }
-    if (err instanceof Anthropic.APIConnectionError) throw badRequest("Couldn't reach Anthropic to check the key. Try again shortly.");
-    throw err;
-  }
+  const offered = await modelsFor(apiKey);
+  const find = (id: string | undefined) => offered.find((m) => m.id === id);
+  const model = input.model ? find(input.model) : (find(existing?.model) ?? offered.find((m) => m.line === "haiku") ?? offered[0]);
+  if (!model) throw badRequest(`This key can't use ${input.model ?? "any suitable model"}. Check the key's workspace in the Claude Console.`);
   run(
     ctx.db,
     `INSERT INTO claude_keys (user_id, sealed_key, key_hint, model, updated_at) VALUES (?, ?, ?, ?, ?)
@@ -61,10 +90,10 @@ export async function setClaudeKey(ctx: Ctx, actor: Actor, input: { apiKey?: str
     actor.user.id,
     seal(ctx.config.secretKey, apiKey),
     apiKey.slice(-4),
-    input.model,
+    model.id,
     now(),
   );
-  audit(ctx, actor, input.apiKey ? "user.claude_key_set" : "user.claude_model_set", "user", actor.user.id, { model: input.model });
+  audit(ctx, actor, input.apiKey ? "user.claude_key_set" : "user.claude_model_set", "user", actor.user.id, { model: model.id });
   return claudeSettings(ctx, actor);
 }
 

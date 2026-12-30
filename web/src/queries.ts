@@ -11,6 +11,7 @@ import {
   type DocumentType,
   type AuditEntry,
   type AuthStatus,
+  type ClaudeModel,
   type Connection,
   type Invite,
   type Me,
@@ -39,6 +40,16 @@ export function useMe() {
       }
     },
     staleTime: 5 * 60_000,
+  });
+}
+
+/** Models the person's saved Claude key can use, live from Anthropic. `keyHint` is null without a usable key. */
+export function useClaudeModels(keyHint: string | null) {
+  return useQuery({
+    queryKey: ["claude-models", keyHint],
+    queryFn: async () => (await api.get<{ models: ClaudeModel[] }>("/auth/me/claude/models")).models,
+    enabled: keyHint !== null,
+    staleTime: 60 * 60_000,
   });
 }
 

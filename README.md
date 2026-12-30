@@ -191,7 +191,8 @@ generated three ways, and all three can be used side by side:
   On a CPU without a graphics card, expect about a minute per 8,000 characters of text, a minute or two per image,
   and several minutes per video. `LLM_MODEL` and `LLM_VISION_MODEL` pick other models.
 - **A personal Claude API key**: anyone can add a key from the [Claude Console](https://platform.claude.com/settings/keys)
-  in **Settings → Claude** and choose a model (Claude Haiku 5.5 by default, which is the cheapest). They can then
+  in **Settings → Claude** and choose a model. The list comes from Anthropic, so new models appear without
+  updating the app; it starts on the newest Claude Haiku, the cheapest. They can then
   ask for a summary on any document they can edit, billed to their own key. A key from a Claude subscription
   (Pro, Max) can't be used here: Anthropic only allows those in its own apps.
 - **Claude through MCP**: someone who has connected Claude (see [MCP server](#mcp-server)) can ask it to "summarize
@@ -393,7 +394,8 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET auth/oidc/start` · `GET auth/oidc/callback` | Browser redirects for single sign-on. `start` takes `returnTo`, `invite`, or `mode=link` to connect the signed-in user |
 | `DELETE auth/oidc/identity` | Disconnect single sign-on (only once the account has a password) |
 | `GET/POST auth/tokens` · `DELETE auth/tokens/:id` | Personal API tokens `{ name, readOnly? }` |
-| `PUT auth/me/claude` · `DELETE auth/me/claude` | Your Claude API key and model `{ apiKey?, model }`; the key is checked with Anthropic before it is saved. `GET auth/me` returns only its last characters |
+| `PUT auth/me/claude` · `DELETE auth/me/claude` | Your Claude API key and model `{ apiKey?, model? }`; the key is checked with Anthropic before it is saved. `GET auth/me` returns only its last characters |
+| `GET auth/me/claude/models` | The Claude models your saved key can use, newest first |
 | `GET admin/directory` | Active users (any member), for adding project members |
 | `GET admin/users` · `PATCH admin/users/:id` | Admin: `{ name?, role?, disabled? }` |
 | `GET/POST admin/invites` · `DELETE admin/invites/:id` | Admin: `{ email?, role? }`; returns a one-time `url` |

@@ -1,9 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
-import { api, CLAUDE_MODELS, ssoStartUrl, type ApiToken, type ClaudeModel, type ClaudeSettings, type Connection } from "../api";
+import { api, ssoStartUrl, type ApiToken, type ClaudeSettings, type Connection } from "../api";
 import { Badge, Button, ConfirmDialog, CopyButton, ErrorBox, Field, PageHeader, Spinner, Time } from "../components/ui";
-import { useAuthStatus, useConnections, useMe, useTokens } from "../queries";
+import { useAuthStatus, useClaudeModels, useConnections, useMe, useTokens } from "../queries";
 
 function Profile() {
   const { data: me } = useMe();
@@ -140,13 +140,23 @@ function SingleSignOn({ name }: { name: string }) {
 function Claude({ settings }: { settings: ClaudeSettings }) {
   const qc = useQueryClient();
   const [apiKey, setApiKey] = useState("");
-  const [model, setModel] = useState<ClaudeModel>(settings.configured ? settings.model : "claude-haiku-5-5");
+  const current = settings.configured ? settings.model : "";
+  const [picked, setPicked] = useState<string | null>(null);
+  const model = picked ?? current;
+  const models = useClaudeModels(settings.configured && settings.usable ? settings.hint : null);
+  // The saved model stays listed while the others load, and after Anthropic stops offering it.
+  const options = models.data ?? [];
+  const listed = options.some((m) => m.id === current) ? options : [{ id: current, name: current }, ...options];
   const [removing, setRemoving] = useState(false);
   const refresh = () => void qc.invalidateQueries({ queryKey: ["me"] });
   const save = useMutation({
-    mutationFn: () => api.put("/auth/me/claude", { model, ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) }),
+    mutationFn: () => api.put("/auth/me/claude", {
+        ...(model !== current ? { model } : {}),
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+      }),
     onSuccess: () => {
       setApiKey("");
+      setPicked(null);
       refresh();
     },
   });
@@ -157,7 +167,7 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
       refresh();
     },
   });
-  const changed = apiKey.trim() !== "" || (settings.configured && model !== settings.model);
+  const changed = apiKey.trim() !== "" || model !== current;
   return (
     <form
       className="card card-pad form"
@@ -196,18 +206,33 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
           />
         )}
       </Field>
-      <Field label="Model" hint="Haiku is plenty for summaries and costs a fraction of a cent per document.">
-        {(id) => (
-          <select id={id} className="input" value={model} onChange={(e) => setModel(e.target.value as ClaudeModel)}>
-            {CLAUDE_MODELS.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-              </option>
-            ))}
-          </select>
-        )}
-      </Field>
-      <ErrorBox error={save.error ?? remove.error} />
+      {settings.configured && settings.usable ? (
+        <Field
+          label="Model"
+          hint={
+            <>
+              The list comes from Anthropic, newest first. Haiku is plenty for summaries and the cheapest; compare{" "}
+              <a href="https://claude.com/pricing#api" target="_blank" rel="noopener noreferrer">
+                prices
+              </a>{" "}
+              before picking another.
+            </>
+          }
+        >
+          {(id) => (
+            <select id={id} className="input" value={model} onChange={(e) => setPicked(e.target.value)}>
+              {listed.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      ) : (
+        <p className="muted">You start on Claude Haiku, the cheapest, and can choose another model once the key is saved.</p>
+      )}
+      <ErrorBox error={save.error ?? remove.error ?? models.error} />
       <div className="form-actions">
         {settings.configured && (
           <Button variant="ghost" onClick={() => setRemoving(true)}>

@@ -47,16 +47,14 @@ export interface Me {
   engines: Engines;
 }
 
-export const CLAUDE_MODELS = [
-  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 (fast, cheapest)" },
-  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5 (most capable)" },
-] as const;
-export type ClaudeModel = (typeof CLAUDE_MODELS)[number]["id"];
+export interface ClaudeModel {
+  id: string;
+  name: string;
+}
 
 export type ClaudeSettings =
   | { configured: false }
-  | { configured: true; hint: string; model: ClaudeModel; usable: boolean; updatedAt: string };
+  | { configured: true; hint: string; model: string; usable: boolean; updatedAt: string };
 
 export interface Engines {
   local: { model: string; visionModel: string } | null;

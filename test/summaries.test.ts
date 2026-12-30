@@ -22,8 +22,13 @@ beforeAll(async () => {
         res.statusCode = 401;
         return res.end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }));
       }
-      if (req.url?.startsWith("/v1/models/")) {
-        return res.end(JSON.stringify({ type: "model", id: req.url.slice(11), display_name: "Claude", created_at: "2026-01-01T00:00:00Z" }));
+      if (req.url?.startsWith("/v1/models")) {
+        const model = (id: string, line: string, low: boolean) => ({
+          type: "model", id, display_name: id, line, lifecycle: "active",
+          capabilities: { effort: { low: { supported: low } }, structured_outputs: { supported: true }, image_input: { supported: true } },
+        });
+        const data = [model("claude-opus-5-5", "opus", true), model("claude-haiku-5-5", "haiku", true), model("claude-haiku-4-5", "haiku", false)];
+        return res.end(JSON.stringify({ data, has_more: false, first_id: null, last_id: null }));
       }
       if (req.url === "/v1/messages") {
         const formFill = body.includes('"output_config"') && body.includes('"format"');
@@ -71,8 +76,11 @@ describe("summaries", () => {
     await admin.post("/api/projects/pantry/documents", { slug: "recipe", content: long("Oranges, sugar and patience"), filename: "recipe.md" });
 
     expect((await member.put("/api/auth/me/claude", { apiKey: "sk-ant-bad-key-0000000000", model: "claude-haiku-5-5" })).status).toBe(400);
-    const saved = await member.put("/api/auth/me/claude", { apiKey: "sk-ant-member-key-0001", model: "claude-haiku-5-5" });
-    expect(saved.body.claude).toMatchObject({ configured: true, hint: "0001" });
+    const saved = await member.put("/api/auth/me/claude", { apiKey: "sk-ant-member-key-0001" });
+    expect(saved.body.claude).toMatchObject({ configured: true, hint: "0001", model: "claude-haiku-5-5" });
+    // A model that would reject our requests is neither listed nor accepted.
+    expect((await member.get("/api/auth/me/claude/models")).body.models.map((m: any) => m.id)).toEqual(["claude-opus-5-5", "claude-haiku-5-5"]);
+    expect((await member.put("/api/auth/me/claude", { model: "claude-haiku-4-5" })).status).toBe(400);
     expect(saved.text + (await member.get("/api/auth/me")).text).not.toContain("sk-ant-member");
     const stored = env.ctx.db.prepare("SELECT sealed_key FROM claude_keys").get() as { sealed_key: string };
     expect(stored.sealed_key).not.toContain("member-key");
