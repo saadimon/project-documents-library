@@ -409,7 +409,18 @@ export type TextState =
   | { state: "failed"; kind: Extraction; method: string; error: string };
 export type Extraction = "pdf" | "office" | "ocr" | "transcript";
 /** GET …/text: the text read from a version, and where its summary stands. */
-export type TextResponse = TextState & { summary: SummaryState };
+export interface SummaryVersion {
+  id: number;
+  summary: string;
+  description: string;
+  model: string;
+  createdAt: string;
+}
+export type TextResponse = TextState & {
+  summary: SummaryState;
+  /** Every summary written of this file, oldest first, and the id of the one in use. */
+  summaryHistory: { current: number | null; versions: SummaryVersion[] };
+};
 
 /** Fetches raw document content as text. */
 export async function fetchContent(p: string, a: string, v?: number): Promise<string> {

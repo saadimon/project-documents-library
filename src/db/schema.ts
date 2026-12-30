@@ -355,4 +355,24 @@ export const migrations: string[] = [
   );
   CREATE INDEX tasks_document ON tasks(document_id, position);
   `,
+
+  // 10: Every summary written of a file, so people can go back to the best one. The summaries
+  // table still holds the one in use, copied from here.
+  `
+  CREATE TABLE summary_versions (
+    id          INTEGER PRIMARY KEY,
+    blob_hash   TEXT NOT NULL,
+    summary     TEXT NOT NULL,
+    description TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+  );
+  CREATE INDEX summary_versions_blob ON summary_versions(blob_hash, id);
+  ALTER TABLE summaries ADD COLUMN version_id INTEGER; -- the version in use; NULL when there is no text
+
+  INSERT INTO summary_versions (blob_hash, summary, description, model, created_at)
+    SELECT blob_hash, summary, description, model, created_at FROM summaries
+    WHERE status = 'done' AND (summary <> '' OR description <> '');
+  UPDATE summaries SET version_id = (SELECT v.id FROM summary_versions v WHERE v.blob_hash = summaries.blob_hash);
+  `,
 ];

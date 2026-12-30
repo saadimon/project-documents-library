@@ -113,6 +113,7 @@ export function cleanupStorage(ctx: Ctx, actor: Actor, opts: { dryRun: boolean }
       ctx.blobs.delete(b.hash);
       run(ctx.db, "DELETE FROM extracted_text WHERE blob_hash = ?", b.hash);
       run(ctx.db, "DELETE FROM summaries WHERE blob_hash = ?", b.hash);
+      run(ctx.db, "DELETE FROM summary_versions WHERE blob_hash = ?", b.hash);
     }
     tmpFiles = ctx.blobs.sweepTmp(STALE_TMP_MS);
     audit(ctx, actor, "storage.cleanup", "system", null, { blobs: orphans.length, bytes, tmpFiles });

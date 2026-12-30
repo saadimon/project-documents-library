@@ -144,6 +144,19 @@ describe("summaries", () => {
       summaryBy: "Claude Opus 5.5 via MCP",
     });
     expect(await search(member, "koi")).toEqual(["garden/plan"]);
+
+    // A newer summary takes over, and the earlier one can be put back; only a summary of this file, by an editor.
+    await mcp("save_summary", { ref: "garden/plan", summary: "A plan for a vegetable plot." });
+    expect(await search(member, "koi")).toEqual([]);
+    const history = async () => (await member.get("/api/projects/garden/documents/plan/text")).body.summaryHistory;
+    const [koi, plot] = (await history()).versions;
+    expect((await history()).current).toBe(plot.id);
+    expect((await member.put("/api/projects/garden/documents/plan/summary", { id: koi.id })).status).toBe(204);
+    expect(await history()).toMatchObject({ current: koi.id, versions: [{ summary: "A plan for a koi pond." }, { summary: "A plan for a vegetable plot." }] });
+    expect(await search(member, "koi")).toEqual(["garden/plan"]);
+    expect((await member.put("/api/projects/harbour/documents/repairs/summary", { id: koi.id })).status).toBe(403);
+    expect((await admin.put("/api/projects/harbour/documents/repairs/summary", { id: koi.id })).status).toBe(404);
+
     // Harbour's document is visible to the member but not theirs to edit, so it is never offered.
     expect((await mcp("next_document_to_summarize", {})).structuredContent).toMatchObject({ done: true });
 

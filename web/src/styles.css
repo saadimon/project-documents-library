@@ -1579,6 +1579,12 @@ a.btn {
 .summary-points li + li {
   margin-top: 6px;
 }
+.summary-versions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 12px;
+}
 .summary-status {
   margin: 8px 0 0;
   display: flex;

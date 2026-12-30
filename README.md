@@ -202,6 +202,7 @@ generated three ways, and all three can be used side by side:
 A summary opens with one sentence on what the document is, followed by a few points, each under a bold topic.
 Editors can **Summarize** or **Regenerate** a summary from the document page, choosing Claude or the local model.
 Summaries are kept per file, so a new version gets a new one; they are labelled with the model that wrote them.
+Regenerating keeps the earlier ones: step through them under the summary and choose **Use this version** on the best.
 
 **Autofill.** When you pick a PDF, Office or text file in the new-document form, the title, description and tags are
 filled in from its content (only fields you left empty). Images and recordings take longer, so they have a **Fill in
@@ -419,8 +420,9 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET projects/:p/documents/:a/versions` | Version history |
 | `POST uploads` | The file as the raw request body, streamed to disk; returns `{ upload, size, sha256 }` |
 | `GET projects/:p/documents/:a/content?v=N` | Raw bytes (latest version without `v`); supports `Range` |
-| `GET projects/:p/documents/:a/text?v=N` | Text read from a binary file: `{ state: "done", method, text }`, or `pending`, `failed`, `unavailable`, `none`; `text` for text formats. Also `summary`: its state, and the summary and description when done |
+| `GET projects/:p/documents/:a/text?v=N` | Text read from a binary file: `{ state: "done", method, text }`, or `pending`, `failed`, `unavailable`, `none`; `text` for text formats. Also `summary`: its state, and the summary and description when done; and `summaryHistory`: every one written, and which is in use |
 | `POST projects/:p/documents/:a/summary` | Editors: `{ engine: "claude" \| "local", version? }`; writes or rewrites the summary in the background (202) |
+| `PUT projects/:p/documents/:a/summary` | Editors: `{ id, version? }`; puts a summary from `summaryHistory` back in use |
 | `GET projects/:p/tasks?document&status` | A project's tasks, or one document's; `status` is `open`, `todo`, `doing` or `done` |
 | `GET projects/:p/tasks/export?format=csv\|md` | The same tasks as a file (same filters) |
 | `PATCH/DELETE projects/:p/tasks/:id` | Editors: change `{ title?, notes?, assignee?, dueDate?, status? }` / delete |

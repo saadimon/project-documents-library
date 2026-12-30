@@ -14,7 +14,7 @@ import { clock, imageInput, videoFrames, type Frame } from "./frames.js";
 import { chat, engineLabel, plainText, sectionChars, type Engine, type Image } from "./llm.js";
 import { VISIBLE_SQL, visibleParams } from "./projects.js";
 import { reindexFile } from "./search.js";
-import { documentText, extractedRow, summaryRow } from "./text.js";
+import { documentText, extractedRow, summaryRow, type SummaryRow } from "./text.js";
 
 /**
  * Summaries of what documents say, and descriptions of what images and videos show. Three
@@ -150,23 +150,31 @@ async function generate(ctx: Ctx, engine: Engine, f: FileInfo): Promise<{ summar
   return { summary: long ? await summarizeText(ctx, engine, text, what, named(f)) : "", description: "", model: engineLabel(ctx, engine) };
 }
 
+/** Makes this the file's summary. A written one also joins its history, where it can be picked again. */
 function store(ctx: Ctx, hash: string, row: { status: "done" | "failed"; summary: string; description: string; model: string; error: string | null }) {
   transaction(ctx.db, () => {
-    run(
-      ctx.db,
-      `INSERT INTO summaries (blob_hash, status, summary, description, model, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (blob_hash) DO UPDATE SET status = excluded.status, summary = excluded.summary, description = excluded.description,
-         model = excluded.model, error = excluded.error, created_at = excluded.created_at`,
-      hash,
-      row.status,
-      row.summary,
-      row.description,
-      row.model,
-      row.error,
-      now(),
-    );
-    reindexFile(ctx, hash);
+    const ts = now();
+    let versionId: number | null = null;
+    if (row.status === "done" && (row.summary || row.description)) {
+      versionId = one<{ id: number }>(
+        ctx.db,
+        "INSERT INTO summary_versions (blob_hash, summary, description, model, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id",
+        hash, row.summary, row.description, row.model, ts,
+      )!.id;
+    }
+    setCurrent(ctx, hash, { ...row, created_at: ts, version_id: versionId });
   });
+}
+
+function setCurrent(ctx: Ctx, hash: string, row: SummaryRow) {
+  run(
+    ctx.db,
+    `INSERT INTO summaries (blob_hash, status, summary, description, model, error, created_at, version_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (blob_hash) DO UPDATE SET status = excluded.status, summary = excluded.summary, description = excluded.description,
+       model = excluded.model, error = excluded.error, created_at = excluded.created_at, version_id = excluded.version_id`,
+    hash, row.status, row.summary, row.description, row.model, row.error, row.created_at, row.version_id,
+  );
+  reindexFile(ctx, hash);
 }
 
 /** Stores an image description written while filling in the upload form, so it isn't made twice. */
@@ -308,6 +316,40 @@ export function requestSummary(ctx: Ctx, actor: Actor, projectSlug: string, slug
     .then((r) => (r.ok ? t.done("Summary written") : t.fail(r.error)))
     .catch((err: Error) => t.fail(err.message));
   return summaryState(ctx, v.mime_type, v.blob_hash);
+}
+
+interface SummaryVersionRow {
+  id: number;
+  summary: string;
+  description: string;
+  model: string;
+  created_at: string;
+}
+const VERSION_COLUMNS = "id, summary, description, model, created_at";
+
+/** Every summary written of a file, oldest first, and which one is in use. */
+export function summaryHistory(ctx: Ctx, blobHash: string) {
+  const rows = all<SummaryVersionRow>(ctx.db, `SELECT ${VERSION_COLUMNS} FROM summary_versions WHERE blob_hash = ? ORDER BY id`, blobHash);
+  return {
+    current: summaryRow(ctx, blobHash)?.version_id ?? null,
+    versions: rows.map((r) => ({ id: r.id, summary: r.summary, description: r.description, model: r.model, createdAt: r.created_at })),
+  };
+}
+
+/** Puts an earlier (or later) summary of a file back in use, for everyone and for search. */
+export function chooseSummary(ctx: Ctx, actor: Actor, projectSlug: string, slug: string, version: number | undefined, id: number) {
+  const { document } = loadDocument(ctx, actor, projectSlug, slug, "editor");
+  const v = versionOf(ctx, document.id, version ?? document.latest_version);
+  const chosen = one<SummaryVersionRow>(ctx.db, `SELECT ${VERSION_COLUMNS} FROM summary_versions WHERE id = ? AND blob_hash = ?`, id, v.blob_hash);
+  if (!chosen) throw notFound("Summary version");
+  // The one being written would replace the choice as soon as it is done.
+  if (running.has(v.blob_hash)) throw conflict("A new summary is being written. Choose once it has finished");
+  transaction(ctx.db, () => {
+    const { id: version_id, ...text } = chosen;
+    setCurrent(ctx, v.blob_hash, { ...text, status: "done", error: null, version_id });
+    audit(ctx, actor, "document.summary_chosen", "document", document.id, { version: v.version, model: chosen.model });
+  });
+  failures.delete(v.blob_hash);
 }
 
 export type SummaryState = (

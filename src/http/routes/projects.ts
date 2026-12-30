@@ -5,7 +5,7 @@ import { badRequest } from "../../lib/errors.js";
 import { fileResponse } from "../../lib/file-response.js";
 import { textState } from "../../services/extract.js";
 import { engineFor } from "../../services/claude-keys.js";
-import { requestSummary, summaryState } from "../../services/summaries.js";
+import { chooseSummary, requestSummary, summaryHistory, summaryState } from "../../services/summaries.js";
 import { fillDraft } from "../../services/suggest.js";
 import * as documents from "../../services/documents.js";
 import { searchDocuments, type SearchFilters } from "../../services/search.js";
@@ -274,7 +274,11 @@ export function projectRoutes(ctx: Ctx) {
   app.get("/:project/documents/:document/text", (c) => {
     const q = query(c, z.object({ v: z.coerce.number().int().positive().optional() }));
     const { version, blobHash } = documents.getContent(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), q.v);
-    return c.json({ ...textState(ctx, version.mimeType, blobHash), summary: summaryState(ctx, version.mimeType, blobHash) });
+    return c.json({
+      ...textState(ctx, version.mimeType, blobHash),
+      summary: summaryState(ctx, version.mimeType, blobHash),
+      summaryHistory: summaryHistory(ctx, blobHash),
+    });
   });
 
   /** Summarizes a version now with the engine the person picks (their Claude, or the local model). */
@@ -284,6 +288,13 @@ export function projectRoutes(ctx: Ctx) {
       { summary: requestSummary(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), input.version, input.engine) },
       202,
     );
+  });
+
+  /** Puts one of the summaries written earlier back in use. */
+  app.put("/:project/documents/:document/summary", async (c) => {
+    const input = await body(c, z.object({ id: z.number().int().positive(), version: z.number().int().positive().optional() }));
+    chooseSummary(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), input.version, input.id);
+    return c.body(null, 204);
   });
 
   /** A short-lived signed link that renders this document on the preview origin. */
