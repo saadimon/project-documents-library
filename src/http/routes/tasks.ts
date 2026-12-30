@@ -38,6 +38,12 @@ export function taskRoutes(ctx: Ctx) {
     return c.json({ task: tasks.updateTask(ctx, actorOf(c), c.req.param("project"), c.req.param("id"), patch) });
   });
 
+  /** Strict, so a filter this doesn't know (say, status) is refused instead of deleting more than was meant. */
+  app.delete("/:project/tasks", (c) => {
+    const { document } = query(c, z.strictObject({ document: z.string().min(1).max(100).optional() }));
+    return c.json({ deleted: tasks.deleteAllTasks(ctx, actorOf(c), c.req.param("project"), document) });
+  });
+
   app.delete("/:project/tasks/:id", (c) => {
     tasks.deleteTask(ctx, actorOf(c), c.req.param("project"), c.req.param("id"));
     return c.body(null, 204);

@@ -219,7 +219,8 @@ from a description of what they show. Generating again only adds what is missing
 wrote yourself stay as they are.
 
 A document's **Tasks** tab lists them, and the project's **Tasks** tab lists every document's together. Editors
-tick them off, set them in progress, edit, delete and add their own; viewers see them.
+tick them off, set them in progress, edit, delete and add their own; viewers see them. **Delete all** empties the
+document's list, or on the project's tab every document's, after asking.
 
 **Export** takes the tasks shown to another board: a CSV file (Jira, Asana, Notion, ClickUp, monday.com,
 spreadsheets), a Markdown checklist (GitHub, GitLab), or a plain list to paste into Trello.
@@ -422,6 +423,7 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET projects/:p/tasks?document&status` | A project's tasks, or one document's; `status` is `open`, `todo`, `doing` or `done` |
 | `GET projects/:p/tasks/export?format=csv\|md` | The same tasks as a file (same filters) |
 | `PATCH/DELETE projects/:p/tasks/:id` | Editors: change `{ title?, notes?, assignee?, dueDate?, status? }` / delete |
+| `DELETE projects/:p/tasks?document` | Editors: delete all of a document's tasks, or without `document` the whole project's; returns `{ deleted }` |
 | `POST projects/:p/documents/:a/tasks` | Editors: add a task `{ title, notes?, assignee?, dueDate? }` |
 | `POST projects/:p/documents/:a/tasks/generate` | Editors: `{ engine: "claude" \| "local" }`; finds tasks in the background (202) |
 | `POST suggestions` · `GET suggestions/:id` | `{ upload \| content, filename?, project, engine }`: start suggesting a title, description and tags for a file, then poll for the result. Only the person who started it can read it |

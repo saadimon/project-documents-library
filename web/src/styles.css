@@ -1671,6 +1671,10 @@ a.btn {
   justify-content: space-between;
   gap: 8px;
 }
+.task-toolbar-actions {
+  display: flex;
+  gap: 8px;
+}
 .task-group {
   font-size: 0.95rem;
   margin: 0 0 8px;

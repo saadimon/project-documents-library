@@ -59,6 +59,15 @@ it("finding tasks again keeps people's changes; only editors change them, throug
   const csv = (await member.get("/api/projects/garden/tasks/export?format=csv")).text;
   expect(csv).toContain(`"'=HYPERLINK(""http://evil.example"",""x"")"`);
 
+  // Deleting all stays within the document asked for, and never ignores a filter it doesn't support.
+  await admin.post("/api/projects/garden/documents", { slug: "shed", content: "Paint it", filename: "shed.txt" });
+  await admin.post("/api/projects/garden/documents/shed/tasks", { title: "Paint the shed" });
+  expect((await member.delete("/api/projects/garden/tasks")).status).toBe(403);
+  expect((await admin.delete("/api/projects/garden/tasks?status=done")).status).toBe(400);
+  expect((await admin.delete("/api/projects/garden/tasks?document=plan")).body).toEqual({ deleted: 3 });
+  expect((await admin.get("/api/projects/garden/tasks")).body.tasks).toMatchObject([{ title: "Paint the shed" }]);
+  expect((await admin.delete("/api/projects/garden/tasks")).body).toEqual({ deleted: 1 });
+
   // Private to the project: people outside it get nothing.
   await admin.patch("/api/projects/garden", { visibility: "private" });
   expect((await member.get("/api/projects/garden/tasks")).status).toBe(404);

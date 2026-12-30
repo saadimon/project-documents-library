@@ -265,6 +265,14 @@ export function Tasks({
       void qc.invalidateQueries({ queryKey: ["tasks", project] });
     },
   });
+  const [clearing, setClearing] = useState(false);
+  const clear = useMutation({
+    mutationFn: () => api.delete(`${paths.project(project)}/tasks${qs({ document: document?.slug })}`),
+    onSuccess: () => {
+      setClearing(false);
+      void qc.invalidateQueries({ queryKey: ["tasks", project] });
+    },
+  });
 
   if (query.isPending) return <Spinner label="Loading tasks" />;
   if (query.isError) return <ErrorBox error={query.error} />;
@@ -296,9 +304,16 @@ export function Tasks({
               <option value="done">Done ({all.length - open.length})</option>
               <option value="all">All ({all.length})</option>
             </select>
-            <Button size="sm" onClick={() => setExporting(true)} disabled={!shown.length}>
-              Export
-            </Button>
+            <div className="task-toolbar-actions">
+              {canEdit && (
+                <Button size="sm" variant="ghost" className="danger-text" onClick={() => setClearing(true)} disabled={!!running}>
+                  Delete all
+                </Button>
+              )}
+              <Button size="sm" onClick={() => setExporting(true)} disabled={!shown.length}>
+                Export
+              </Button>
+            </div>
           </div>
           {finding}
           {shown.length === 0 && <Empty title={show === "open" ? "Nothing left to do" : "Nothing done yet"} />}
@@ -341,6 +356,24 @@ export function Tasks({
       >
         <p>
           This removes <strong>{deleting?.title}</strong> for everyone. It can't be undone.
+        </p>
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={clearing}
+        onClose={() => {
+          setClearing(false);
+          clear.reset();
+        }}
+        onConfirm={() => clear.mutate()}
+        title={`Delete all ${pluralize(all.length, "task")}?`}
+        confirmLabel="Delete all"
+        danger
+        busy={clear.isPending}
+        error={clear.error}
+      >
+        <p>
+          This removes every task {document ? "of this document" : "of every document in this project"} for everyone: {open.length} open and{" "}
+          {all.length - open.length} done. It can't be undone; export them first if you might need them.
         </p>
       </ConfirmDialog>
     </div>
