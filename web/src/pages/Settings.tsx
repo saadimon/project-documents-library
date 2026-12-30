@@ -145,6 +145,11 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
   const [replacing, setReplacing] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const model = picked ?? current;
+  /** Models ticked for the run menu; null follows what is saved. */
+  const [ticked, setTicked] = useState<string[] | null>(null);
+  const saved = settings.configured ? settings.menuModels : [];
+  const menu = ticked ?? saved;
+  const menuChanged = [...menu].sort().join() !== [...saved].sort().join();
   const models = useClaudeModels(settings.configured && settings.usable ? settings.hint : null);
   // The saved model stays listed while the others load, and after Anthropic stops offering it.
   const options = models.data ?? [];
@@ -158,11 +163,13 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
   const save = useMutation({
     mutationFn: () => api.put("/auth/me/claude", {
         ...(model !== current ? { model } : {}),
+        ...(menuChanged ? { menuModels: menu } : {}),
         ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
       }),
     onSuccess: () => {
       setApiKey("");
       setPicked(null);
+      setTicked(null);
       setReplacing(false);
       refresh();
     },
@@ -174,7 +181,7 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
       refresh();
     },
   });
-  const changed = apiKey.trim() !== "" || model !== current;
+  const changed = apiKey.trim() !== "" || model !== current || menuChanged;
   return (
     <form
       className="card card-pad form"
@@ -245,7 +252,31 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
             </select>
           )}
         </Field>
-      ) : (
+      ) : null}
+      {settings.configured && settings.usable && options.length > 1 && (
+        <Field
+          label="Other models to offer"
+          hint="An arrow beside the Claude buttons for summaries and tasks runs them once on one of these. Tick none to hide the arrow."
+        >
+          {(id) => (
+            <fieldset id={id} className="model-choices" aria-label="Other models to offer">
+              {options
+                .filter((m) => m.id !== model)
+                .map((m) => (
+                  <label key={m.id} className="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={menu.includes(m.id)}
+                      onChange={(e) => setTicked(e.target.checked ? [...menu, m.id] : menu.filter((id) => id !== m.id))}
+                    />
+                    {m.name}
+                  </label>
+                ))}
+            </fieldset>
+          )}
+        </Field>
+      )}
+      {settings.configured && settings.usable ? null : (
         <p className="muted">You start on Claude Haiku, the cheapest, and can choose another model once the key is saved.</p>
       )}
       <ErrorBox error={save.error ?? remove.error ?? models.error} />

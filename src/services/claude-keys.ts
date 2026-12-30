@@ -52,11 +52,13 @@ interface KeyRow {
   sealed_key: string;
   key_hint: string;
   model: string;
+  /** JSON list of model ids offered for a single run, beside the default. */
+  menu_models: string;
   updated_at: string;
 }
 
 const row = (ctx: Ctx, userId: string) =>
-  one<KeyRow>(ctx.db, "SELECT sealed_key, key_hint, model, updated_at FROM claude_keys WHERE user_id = ?", userId);
+  one<KeyRow>(ctx.db, "SELECT sealed_key, key_hint, model, menu_models, updated_at FROM claude_keys WHERE user_id = ?", userId);
 
 /** What the settings page shows: never the key, only its last characters. */
 export function claudeSettings(ctx: Ctx, actor: Actor) {
@@ -64,7 +66,7 @@ export function claudeSettings(ctx: Ctx, actor: Actor) {
   if (!r) return { configured: false as const };
   // A key sealed under an earlier SECRET_KEY can't be read: ask for it again.
   const usable = unseal(ctx.config.secretKey, r.sealed_key) !== null;
-  return { configured: true as const, hint: r.key_hint, model: r.model, usable, updatedAt: r.updated_at };
+  return { configured: true as const, hint: r.key_hint, model: r.model, menuModels: JSON.parse(r.menu_models) as string[], usable, updatedAt: r.updated_at };
 }
 
 /** The models the actor's saved key can use, for the settings page: by family, most capable first, newest first within each. */
@@ -75,11 +77,16 @@ export async function claudeModels(ctx: Ctx, actor: Actor): Promise<ClaudeModel[
 }
 
 /**
- * Saves a key or changes the model of the saved one, checking both with Anthropic first.
+ * Saves a key, or changes the saved one's model or the models offered for single runs, checking
+ * all of them with Anthropic first.
  * With no model given, keeps the current one, or starts on the newest Haiku: the cheapest
  * line, and plenty for summaries and form filling.
  */
-export async function setClaudeKey(ctx: Ctx, actor: Actor, input: { apiKey?: string | undefined; model?: string | undefined }) {
+export async function setClaudeKey(
+  ctx: Ctx,
+  actor: Actor,
+  input: { apiKey?: string | undefined; model?: string | undefined; menuModels?: string[] | undefined },
+) {
   requireWritable(actor);
   const existing = row(ctx, actor.user.id);
   const apiKey = input.apiKey?.trim() || (existing ? unseal(ctx.config.secretKey, existing.sealed_key) : null);
@@ -90,15 +97,18 @@ export async function setClaudeKey(ctx: Ctx, actor: Actor, input: { apiKey?: str
   const find = (id: string | undefined) => offered.find((m) => m.id === id);
   const model = input.model ? find(input.model) : (find(existing?.model) ?? offered.find((m) => m.line === "haiku") ?? offered[0]);
   if (!model) throw badRequest(`This key can't use ${input.model ?? "any suitable model"}. Check the key's workspace in the Claude Console.`);
+  // The run menu keeps only models this key can use, so it never offers one that would fail.
+  const menu = (input.menuModels ?? (existing ? (JSON.parse(existing.menu_models) as string[]) : [])).filter((id) => find(id));
   run(
     ctx.db,
-    `INSERT INTO claude_keys (user_id, sealed_key, key_hint, model, updated_at) VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO claude_keys (user_id, sealed_key, key_hint, model, menu_models, updated_at) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (user_id) DO UPDATE SET sealed_key = excluded.sealed_key, key_hint = excluded.key_hint,
-       model = excluded.model, updated_at = excluded.updated_at`,
+       model = excluded.model, menu_models = excluded.menu_models, updated_at = excluded.updated_at`,
     actor.user.id,
     seal(ctx.config.secretKey, apiKey),
     apiKey.slice(-4),
     model.id,
+    JSON.stringify([...new Set(menu)]),
     now(),
   );
   audit(ctx, actor, input.apiKey ? "user.claude_key_set" : "user.claude_model_set", "user", actor.user.id, { model: model.id });

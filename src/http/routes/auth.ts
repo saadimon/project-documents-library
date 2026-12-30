@@ -83,7 +83,9 @@ export function authRoutes(ctx: Ctx) {
   app.put("/me/claude", async (c) => {
     const input = await body(
       c,
-      z.object({ apiKey: z.string().max(300).optional(), model: z.string().trim().min(1).max(100).optional() }),
+      z.object({ apiKey: z.string().max(300).optional(), model: z.string().trim().min(1).max(100).optional(),
+        menuModels: z.array(z.string().max(100)).max(50).optional(),
+      }),
     );
     return c.json({ claude: await claude.setClaudeKey(ctx, actorOf(c), input) });
   });

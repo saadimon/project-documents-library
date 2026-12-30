@@ -375,4 +375,9 @@ export const migrations: string[] = [
     WHERE status = 'done' AND (summary <> '' OR description <> '');
   UPDATE summaries SET version_id = (SELECT v.id FROM summary_versions v WHERE v.blob_hash = summaries.blob_hash);
   `,
+
+  // 11: The Claude models a person wants offered for a single run, beside their default: a JSON list of ids.
+  `
+  ALTER TABLE claude_keys ADD COLUMN menu_models TEXT NOT NULL DEFAULT '[]';
+  `,
 ];

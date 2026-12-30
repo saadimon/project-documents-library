@@ -55,7 +55,7 @@ export interface ClaudeModel {
 
 export type ClaudeSettings =
   | { configured: false }
-  | { configured: true; hint: string; model: string; usable: boolean; updatedAt: string };
+  | { configured: true; hint: string; model: string; menuModels: string[]; usable: boolean; updatedAt: string };
 
 export interface Engines {
   local: { model: string; visionModel: string } | null;

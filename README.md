@@ -203,7 +203,8 @@ A summary opens by saying what the document is and what it is for, then gives wh
 the document: a short note gets a sentence or two, a dense one gets points under bold topics. Documents under 500
 characters aren't summarized, and say so.
 Editors can **Summarize** or **Regenerate** a summary from the document page, choosing Claude or the local model.
-Claude runs on the model set in Settings; the arrow beside the button runs it once on another model instead.
+Claude runs on the model set in Settings. Tick other models there, and an arrow beside the button runs it once on
+one of them instead.
 Summaries are kept per file, so a new version gets a new one; they are labelled with the model that wrote them.
 Regenerating keeps the earlier ones: step through them under the summary and choose **Use this version** on the best.
 
@@ -400,7 +401,7 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET auth/oidc/start` · `GET auth/oidc/callback` | Browser redirects for single sign-on. `start` takes `returnTo`, `invite`, or `mode=link` to connect the signed-in user |
 | `DELETE auth/oidc/identity` | Disconnect single sign-on (only once the account has a password) |
 | `GET/POST auth/tokens` · `DELETE auth/tokens/:id` | Personal API tokens `{ name, readOnly? }` |
-| `PUT auth/me/claude` · `DELETE auth/me/claude` | Your Claude API key and model `{ apiKey?, model? }`; the key is checked with Anthropic before it is saved. `GET auth/me` returns only its last characters |
+| `PUT auth/me/claude` · `DELETE auth/me/claude` | Your Claude API key, model and the models offered for single runs `{ apiKey?, model?, menuModels? }`; the key is checked with Anthropic before it is saved. `GET auth/me` returns only its last characters |
 | `GET auth/me/claude/models` | The Claude models your saved key can use, by family from most to least capable, newest first within each |
 | `GET admin/directory` | Active users (any member), for adding project members |
 | `GET admin/users` · `PATCH admin/users/:id` | Admin: `{ name?, role?, disabled? }` |

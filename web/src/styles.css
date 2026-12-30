@@ -1585,21 +1585,22 @@ a.btn {
 .split {
   display: inline-flex;
 }
-.split > .btn {
+.split > .btn:not(:only-child) {
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
-}
-.split > .btn:only-child {
-  border-radius: var(--radius);
 }
 .menu-wrap {
   display: inline-flex;
 }
 .menu-caret {
-  padding: 0 8px;
+  width: 34px;
+  padding: 0;
   margin-left: 1px;
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
+}
+.btn-sm.menu-caret {
+  width: 28px;
 }
 .btn-secondary.menu-caret {
   margin-left: -1px;
@@ -1642,6 +1643,14 @@ a.btn {
 .menu-item:hover,
 .menu-item:focus-visible {
   background: var(--surface-2);
+}
+.model-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 .summary-versions {
   display: flex;

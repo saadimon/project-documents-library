@@ -101,6 +101,9 @@ describe("summaries", () => {
     expect((await admin.post("/api/projects/pantry/documents/recipe/summary", { engine: "claude", model: "claude-opus-5-5" })).status).toBe(202);
     expect(await settled(admin, "/api/projects/pantry/documents/recipe/text")).toMatchObject({ state: "done", model: "claude-opus-5-5" });
     expect((await admin.get("/api/auth/me")).body.claude.model).toBe("claude-haiku-5-5");
+    // The run menu keeps only models the key can use.
+    const menu = await admin.put("/api/auth/me/claude", { menuModels: ["claude-opus-5-5", "claude-haiku-4-5"] });
+    expect(menu.body.claude.menuModels).toEqual(["claude-opus-5-5"]);
     expect(await search(member, "seville")).toEqual(["pantry/recipe"]);
 
     // A draft is filled in the background, without overwriting what the person typed.
