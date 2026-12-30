@@ -199,6 +199,7 @@ generated three ways, and all three can be used side by side:
   the documents that need it". Claude calls `next_document_to_summarize`, reads the document, and saves its summary
   with `save_summary`, using their Claude plan and no API key.
 
+A summary opens with one sentence on what the document is, followed by a few points, each under a bold topic.
 Editors can **Summarize** or **Regenerate** a summary from the document page, choosing Claude or the local model.
 Summaries are kept per file, so a new version gets a new one; they are labelled with the model that wrote them.
 

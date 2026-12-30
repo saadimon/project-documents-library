@@ -5,6 +5,34 @@ import { useDocumentText } from "../queries";
 import { Button, ErrorBox, Time } from "./ui";
 
 /**
+ * A summary's opening sentence and its "- Topic: point" lines, set as a list. Anything else
+ * (older summaries, a model that ignored the layout) shows as paragraphs. Always plain text.
+ */
+function SummaryText({ text }: { text: string }) {
+  const blocks: { list: boolean; lines: string[] }[] = [];
+  for (const line of text.split("\n").map((l) => l.trim()).filter(Boolean)) {
+    const point = /^(?:[-*•–]|\d{1,2}[.)])\s+(.+)$/.exec(line)?.[1];
+    const last = blocks.at(-1);
+    if (point && last?.list) last.lines.push(point);
+    else blocks.push({ list: point !== undefined, lines: [point ?? line] });
+  }
+  return blocks.map((b, i) =>
+    b.list ? (
+      <ul key={i} className="summary-points">
+        {b.lines.map((line, j) => {
+          const [, topic, rest] = /^([^:]{1,40}):\s+(.+)$/.exec(line) ?? [];
+          return <li key={j}>{topic ? <><strong>{topic}:</strong> {rest}</> : line}</li>;
+        })}
+      </ul>
+    ) : (
+      <p key={i} className="summary-text">
+        {b.lines[0]}
+      </p>
+    ),
+  );
+}
+
+/**
  * A summary of what the document says and, for images and videos, what it shows: written
  * by the local model in the background, by the person's own Claude when they ask, or by
  * anyone's Claude through MCP. Labelled as generated, since models get things wrong.
@@ -75,7 +103,7 @@ export function SummaryCard({
       ) : null}
       {done && (
         <>
-          {s.summary && <p className="summary-text">{s.summary}</p>}
+          {s.summary && <SummaryText text={s.summary} />}
           {s.description && (
             <p className="summary-text">
               {isVideo && s.summary ? <span className="muted">On screen: </span> : null}

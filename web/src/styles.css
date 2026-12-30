@@ -1570,6 +1570,15 @@ a.btn {
   line-height: 1.55;
   max-width: 75ch;
 }
+.summary-points {
+  margin: 10px 0 0;
+  padding-left: 1.2em;
+  line-height: 1.55;
+  max-width: 75ch;
+}
+.summary-points li + li {
+  margin-top: 6px;
+}
 .summary-status {
   margin: 8px 0 0;
   display: flex;
