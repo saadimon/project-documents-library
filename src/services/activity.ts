@@ -4,13 +4,13 @@ import type { Actor } from "./context.js";
 
 /**
  * What a person's background jobs are doing (drafts being filled in, summaries being
- * written), for the notifications the web UI shows while they get on with other work.
+ * written, tasks being found), for the notifications the web UI shows while they get on with other work.
  * Kept in memory: a restart forgets it, and the documents themselves say where they stand.
  */
 
 export interface Activity {
   id: string;
-  kind: "draft" | "summary";
+  kind: "draft" | "summary" | "tasks";
   /** The document, as it was called when the job started. */
   title: string;
   ref: string;

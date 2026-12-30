@@ -79,7 +79,7 @@ export interface Suggestion {
 /** A background job of the person's, shown as a notification. */
 export interface Activity {
   id: string;
-  kind: "draft" | "summary";
+  kind: "draft" | "summary" | "tasks";
   title: string;
   ref: string;
   project: string;
@@ -232,6 +232,25 @@ export interface DocumentComment {
   editedAt: string | null;
   canEdit: boolean;
   canDelete: boolean;
+}
+
+export type TaskStatus = "todo" | "doing" | "done";
+
+export interface Task {
+  id: string;
+  document: { ref: string; slug: string; title: string };
+  /** The document version it was taken from. */
+  version: number;
+  title: string;
+  notes: string;
+  assignee: string;
+  dueDate: string | null;
+  status: TaskStatus;
+  /** Which model wrote it; null when a person did. */
+  model: string | null;
+  createdAt: string;
+  updatedAt: string;
+  completedAt: string | null;
 }
 
 export interface Connection {

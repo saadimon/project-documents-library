@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { all, one } from "../db/query.js";
-import { inferMime, inferType, isTextual } from "../lib/document-types.js";
+import { inferMime, inferType } from "../lib/document-types.js";
 import { newId } from "../lib/crypto.js";
 import { conflict, notFound } from "../lib/errors.js";
 import { formatRef, normalizeTag } from "../lib/names.js";
@@ -8,13 +8,12 @@ import { track } from "./activity.js";
 import { engineFor } from "./claude-keys.js";
 import type { Actor, Ctx } from "./context.js";
 import { addTags, loadDocument, updateDocument, type VersionRow } from "./documents.js";
-import { ensureText } from "./extract.js";
-import { imageInput, videoFrames } from "./frames.js";
 import { chatJson, engineLabel, type Engine } from "./llm.js";
 import { loadProject } from "./projects.js";
-import { describeFrames, describeImage, fileInfo, storeDescription, summarizeNow } from "./summaries.js";
+import { readForModel } from "./reading.js";
+import { fileInfo, summarizeNow } from "./summaries.js";
 import { tagsOf } from "./tags.js";
-import { documentText, summaryRow } from "./text.js";
+import { summaryRow } from "./text.js";
 import { findUpload } from "./uploads.js";
 import { requireWritable } from "./users.js";
 
@@ -151,31 +150,7 @@ async function suggest(
   const name = input.filename?.trim() || "untitled";
   const type = inferType(input.filename, input.mimeType);
   const mime = input.mimeType || inferMime(type, input.filename);
-  let text = input.content ?? "";
-  let shows = "";
-  if (hash) {
-    const file = ctx.blobs.pathFor(hash);
-    if (isTextual(mime)) text = documentText(ctx, type, mime, hash);
-    else {
-      if (/^(audio|video)\//.test(mime)) step("Transcribing the recording");
-      text = await ensureText(ctx, hash, mime);
-    }
-    if (mime.startsWith("image/") && !isTextual(mime)) {
-      shows = summaryRow(ctx, hash)?.description ?? "";
-      if (!shows) {
-        step("Looking at the image");
-        const image = await imageInput(file, mime);
-        if (image) {
-          shows = await describeImage(ctx, engine, image, text, name);
-          storeDescription(ctx, hash, shows, engineLabel(ctx, engine, true));
-        }
-      }
-    } else if (mime.startsWith("video/")) {
-      step("Looking at the video");
-      const frames = await videoFrames(file);
-      if (frames.length) shows = await describeFrames(ctx, engine, frames, name);
-    }
-  }
+  const { text, shows } = hash ? await readForModel(ctx, engine, { hash, mime, type, name }, step) : { text: input.content ?? "", shows: "" };
   step("Filling in the form");
   const head = text.trim().slice(0, engine.kind === "claude" ? 60_000 : 6_000);
   const prompt = [

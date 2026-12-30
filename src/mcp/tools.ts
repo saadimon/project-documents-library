@@ -10,6 +10,7 @@ import type { Actor, Ctx } from "../services/context.js";
 import * as projects from "../services/projects.js";
 import { searchDocuments } from "../services/search.js";
 import { listTags } from "../services/tags.js";
+import * as tasks from "../services/tasks.js";
 
 /** Most characters of content get_document returns, so one call can't flood the model's context. */
 const MAX_CONTENT_CHARS = 200_000;
@@ -271,6 +272,74 @@ export const tools: Tool[] = [
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     run: (ctx, actor, a) => saveFromClaude(ctx, actor, a.ref, a),
+  }),
+
+  tool({
+    name: "list_tasks",
+    title: "List tasks",
+    description:
+      "List the tasks of a project, or of one document. Use it to report on what is open, or to copy tasks to another task board you are connected to (Trello, Jira, Linear, Asana…): each task has a title, notes, assignee, due date, status and a link to its document.",
+    input: z.object({
+      project: z.string().describe("Project slug, from list_projects"),
+      document: z.string().optional().describe("Only this document (its slug, the part of its reference after the slash)"),
+      status: z.enum(["open", ...tasks.TASK_STATUSES]).optional().describe('"open" is todo and doing. All when omitted.'),
+    }),
+    annotations: reads,
+    run: (ctx, actor, a) => ({
+      tasks: tasks.listTasks(ctx, actor, a.project, a).tasks.map(({ document, ...t }) => ({
+        ...t,
+        document: document.ref,
+        url: `${appUrl(ctx, a.project, document.slug)}?tab=tasks`,
+      })),
+    }),
+  }),
+
+  tool({
+    name: "add_tasks",
+    title: "Add tasks to a document",
+    description:
+      "Add the tasks a document calls for to its task list. Read it with get_document first, and list its action items, to-dos, commitments and deadlines; don't invent any. Tasks already on the list are skipped, and existing ones are never changed. Everyone who can see the document sees them. Needs edit access.",
+    input: z.object({
+      ref,
+      tasks: z
+        .array(
+          z.object({
+            title: z.string().min(1).max(tasks.MAX_TITLE_CHARS).describe("What to do, starting with a verb"),
+            notes: z.string().max(tasks.MAX_NOTES_CHARS).optional().describe("Context from the document"),
+            assignee: z.string().max(tasks.MAX_ASSIGNEE_CHARS).optional().describe("The person or team the document names"),
+            due_date: z.string().optional().describe("YYYY-MM-DD, only if the document gives a date"),
+          }),
+        )
+        .min(1)
+        .max(100),
+      model: z.string().max(100).optional().describe("Your model name, shown beside the tasks"),
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    run: (ctx, actor, a) => {
+      const r = tasks.addTasksFromAssistant(ctx, actor, a.ref, a.tasks.map(({ due_date, ...t }) => ({ ...t, dueDate: due_date })), a.model);
+      const { project, document } = parseRef(a.ref);
+      return { added: r.added.map((t) => ({ id: t.id, title: t.title })), alreadyListed: r.alreadyListed, url: `${appUrl(ctx, project, document)}?tab=tasks` };
+    },
+  }),
+
+  tool({
+    name: "update_task",
+    title: "Update a task",
+    description: "Change a task's status (todo, doing, done), title, notes, assignee or due date. Needs edit access.",
+    input: z.object({
+      project: z.string().describe("Project slug"),
+      id: z.string().describe("Task id, from list_tasks"),
+      status: z.enum(tasks.TASK_STATUSES).optional(),
+      title: z.string().min(1).max(tasks.MAX_TITLE_CHARS).optional(),
+      notes: z.string().max(tasks.MAX_NOTES_CHARS).optional(),
+      assignee: z.string().max(tasks.MAX_ASSIGNEE_CHARS).optional(),
+      due_date: z.string().nullable().optional().describe("YYYY-MM-DD, or null to clear it"),
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    run: (ctx, actor, { project, id, due_date, ...patch }) => {
+      const t = tasks.updateTask(ctx, actor, project, id, { ...patch, dueDate: due_date });
+      return { id: t.id, title: t.title, status: t.status, document: t.document.ref };
+    },
   }),
 
   tool({

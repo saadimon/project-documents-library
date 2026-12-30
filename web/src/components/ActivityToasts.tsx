@@ -7,8 +7,8 @@ import { api, type Activity } from "../api";
 const VISIBLE = 4;
 
 /**
- * Notifications for background work the person started: drafts being filled in and summaries
- * being written. They follow the person around the app, and finished ones stay until dismissed,
+ * Notifications for background work the person started: drafts being filled in, summaries
+ * being written, tasks being found. They follow the person around the app, and finished ones stay until dismissed,
  * so nothing that finished while they were elsewhere goes unnoticed.
  */
 export function ActivityToasts() {
@@ -46,8 +46,8 @@ export function ActivityToasts() {
           </span>
           <div className="toast-body">
             <div className="toast-title">
-              {a.kind === "draft" ? (a.state === "done" ? "Draft ready: " : "Draft: ") : "Summary: "}
-              <Link to={`/p/${a.project}/d/${a.slug}`} onClick={() => a.state !== "running" && dismiss.mutate(a.id)}>
+              {a.kind === "draft" ? (a.state === "done" ? "Draft ready: " : "Draft: ") : a.kind === "tasks" ? "Tasks: " : "Summary: "}
+              <Link to={`/p/${a.project}/d/${a.slug}${a.kind === "tasks" ? "?tab=tasks" : ""}`} onClick={() => a.state !== "running" && dismiss.mutate(a.id)}>
                 {a.title}
               </Link>
             </div>

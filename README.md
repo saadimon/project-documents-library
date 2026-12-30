@@ -5,7 +5,7 @@ and video recordings, web pages, Markdown, diagrams and code), organized by proj
 Search reaches the text inside files too: PDF text, OCR of scans and photos, and transcripts of recordings.
 
 Includes a web UI, an MCP server so AI assistants such as Claude can save and read documents, a CLI, share links,
-comments, semantic search, AI summaries and form autofill, single sign-on, backups, and one Docker image to deploy it all.
+comments, semantic search, AI summaries, form autofill and tasks, single sign-on, backups, and one Docker image to deploy it all.
 
 ## Run it
 
@@ -209,6 +209,29 @@ follows its progress and links to the draft when it's ready; check what was fill
 visible to everyone in the project, marked Draft. Notifications live in memory, so a restart clears them; the
 drafts themselves and their summaries are saved.
 
+### Tasks
+
+**Generate tasks** on a document finds what it asks people to do: action items, commitments and deadlines, with the
+person and due date when the document names them. It uses your Claude API key or the local model (the same setup as
+summaries), and runs in the background with a notification. Recordings are read from their transcript, and images
+from a description of what they show. Generating again only adds what is missing: tasks you edited, finished or
+wrote yourself stay as they are.
+
+A document's **Tasks** tab lists them, and the project's **Tasks** tab lists every document's together. Editors
+tick them off, set them in progress, edit, delete and add their own; viewers see them.
+
+**Export** takes the tasks shown to another board: a CSV file (Jira, Asana, Notion, ClickUp, monday.com,
+spreadsheets), a Markdown checklist (GitHub, GitLab), or a plain list to paste into Trello.
+
+**From an assistant's chat.** Any assistant that supports custom MCP servers can do all of this through the
+[MCP server](#mcp-server): "make tasks from the kickoff notes", "what's overdue in Website?", or, when it is also
+connected to your task board, "copy the open tasks to Trello". The skill in
+[`skills/document-tasks`](skills/document-tasks/SKILL.md) teaches it the steps:
+
+- **Claude (web, desktop):** zip the `document-tasks` folder and upload it in Claude's settings, where skills are managed.
+- **Claude Code:** `cp -r skills/document-tasks ~/.claude/skills/`
+- **Other assistants:** paste the text of `SKILL.md` into the custom instructions of a project or custom assistant.
+
 ### Cleaning up storage
 
 Deleting a project removes its versions but leaves their files in `blobs/`, because other documents may share identical
@@ -285,6 +308,9 @@ token gives search and read access only. Requests that carry an `Origin` header 
 | `save_document` | Save content to a project. With `slug`, adds a version (or creates it at that slug); identical content records nothing |
 | `search_documents` | Full-text search with project, tag and type filters; matches are marked «like this». With semantic search on, also returns related documents, flagged `relatedByMeaning` |
 | `get_document` | Content and metadata by reference (`project/slug` or `project/slug@v3`). For PDFs, Office files, images and recordings, the text read from them, with `contentSource` saying how; and the document's summary and visual description, if it has them |
+| `list_tasks` | Tasks of a project or one document, by status, each with a link |
+| `add_tasks` | Add the tasks an assistant found in a document; ones already listed are skipped |
+| `update_task` | Change a task's status, title, notes, assignee or due date |
 | `tag_document` | Add and remove tags |
 | `comment_on_document` | Reply in a document's discussion (`get_document` returns the latest 50 comments) |
 | `list_tags` | Tag vocabulary with counts |
@@ -391,6 +417,11 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET projects/:p/documents/:a/content?v=N` | Raw bytes (latest version without `v`); supports `Range` |
 | `GET projects/:p/documents/:a/text?v=N` | Text read from a binary file: `{ state: "done", method, text }`, or `pending`, `failed`, `unavailable`, `none`; `text` for text formats. Also `summary`: its state, and the summary and description when done |
 | `POST projects/:p/documents/:a/summary` | Editors: `{ engine: "claude" \| "local", version? }`; writes or rewrites the summary in the background (202) |
+| `GET projects/:p/tasks?document&status` | A project's tasks, or one document's; `status` is `open`, `todo`, `doing` or `done` |
+| `GET projects/:p/tasks/export?format=csv\|md` | The same tasks as a file (same filters) |
+| `PATCH/DELETE projects/:p/tasks/:id` | Editors: change `{ title?, notes?, assignee?, dueDate?, status? }` / delete |
+| `POST projects/:p/documents/:a/tasks` | Editors: add a task `{ title, notes?, assignee?, dueDate? }` |
+| `POST projects/:p/documents/:a/tasks/generate` | Editors: `{ engine: "claude" \| "local" }`; finds tasks in the background (202) |
 | `POST suggestions` · `GET suggestions/:id` | `{ upload \| content, filename?, project, engine }`: start suggesting a title, description and tags for a file, then poll for the result. Only the person who started it can read it |
 | `GET activity` · `DELETE activity/:id` | Your background work (summaries, drafts being filled in) and its progress, for the last day |
 | `GET projects/:p/documents/:a/preview?v=N` | `{ url, version, expiresAt }`: a one-hour signed link to the rendered preview |

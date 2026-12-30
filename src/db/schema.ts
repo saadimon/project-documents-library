@@ -334,4 +334,25 @@ export const migrations: string[] = [
     updated_at TEXT NOT NULL
   );
   `,
+
+  // 9: Tasks: what a document asks people to do, found by a model or added by hand.
+  `
+  CREATE TABLE tasks (
+    id           TEXT PRIMARY KEY,
+    document_id  TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    version      INTEGER NOT NULL,        -- the version it was taken from
+    position     INTEGER NOT NULL,        -- order within the document
+    title        TEXT NOT NULL,
+    notes        TEXT NOT NULL DEFAULT '',
+    assignee     TEXT NOT NULL DEFAULT '', -- a name as written: documents name people without accounts
+    due_date     TEXT,                    -- YYYY-MM-DD
+    status       TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'doing', 'done')),
+    model        TEXT,                    -- who wrote it, NULL when a person did
+    created_by   TEXT NOT NULL REFERENCES users(id),
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    completed_at TEXT
+  );
+  CREATE INDEX tasks_document ON tasks(document_id, position);
+  `,
 ];

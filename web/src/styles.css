@@ -283,6 +283,7 @@ code {
   display: flex;
   gap: 8px;
   flex-shrink: 0;
+  flex-wrap: wrap;
 }
 .header-meta {
   display: flex;
@@ -1656,4 +1657,115 @@ a.btn {
 }
 .toast-more {
   text-align: right;
+}
+
+/* Tasks, on a document and across a project */
+.tasks {
+  max-width: 900px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.task-toolbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.task-group {
+  font-size: 0.95rem;
+  margin: 0 0 8px;
+}
+.task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.task {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+}
+.task + .task {
+  border-top: 1px solid var(--border);
+}
+.task-check {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+.task-main {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-title,
+.task-notes {
+  margin: 0;
+}
+.task-title {
+  font-weight: 550;
+}
+.task-done .task-title {
+  color: var(--text-2);
+  text-decoration: line-through;
+}
+.task-notes {
+  margin-top: 2px;
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
+.task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.task-actions {
+  flex: none;
+  display: flex;
+  gap: 4px;
+}
+.task-add {
+  display: flex;
+  gap: 8px;
+}
+.task-add .input {
+  flex: 1;
+}
+.task-engines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.task-exports {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.task-exports li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+@media (max-width: 640px) {
+  .task {
+    flex-wrap: wrap;
+  }
+  .task-main {
+    flex-basis: calc(100% - 40px);
+  }
+  .task-actions {
+    margin-left: 29px;
+  }
 }

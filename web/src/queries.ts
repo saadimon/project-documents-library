@@ -20,6 +20,7 @@ import {
   type ShareLink,
   type SystemReport,
   type TagCount,
+  type Task,
   type TextResponse,
   type User,
   type Version,
@@ -203,6 +204,15 @@ export function useComments(project: string, slug: string) {
   });
 }
 
+/** A document's tasks, or the whole project's. Polls while a model is adding to them. */
+export function useTasks(project: string, document?: string) {
+  return useQuery({
+    queryKey: ["tasks", project, document ?? null],
+    queryFn: () => api.get<{ tasks: Task[]; running: string | null }>(`${paths.project(project)}/tasks${qs({ document })}`),
+    refetchInterval: (q) => (q.state.data?.running ? 3000 : false),
+  });
+}
+
 export function useShares(project: string, slug: string, enabled: boolean) {
   return useQuery({
     queryKey: ["shares", project, slug],
@@ -224,7 +234,7 @@ export function useSystem() {
 
 /** After any change to documents, refetch everything that lists or counts them. */
 export function invalidateDocuments(qc: QueryClient) {
-  for (const key of ["document", "versions", "search", "projects", "project", "tags"]) {
+  for (const key of ["document", "versions", "search", "projects", "project", "tags", "tasks"]) {
     void qc.invalidateQueries({ queryKey: [key] });
   }
 }

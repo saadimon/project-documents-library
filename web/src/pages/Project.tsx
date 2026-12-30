@@ -5,11 +5,12 @@ import { api, ApiError, DOCUMENT_TYPES, paths, type DocumentType, type Project, 
 import { DocumentList, NoMatches } from "../components/DocumentList";
 import { SaveDocumentDialog } from "../components/SaveDocumentDialog";
 import { Badge, Button, ConfirmDialog, Empty, ErrorBox, Field, PageHeader, Spinner, TagChip, Tabs } from "../components/ui";
+import { Tasks } from "../components/Tasks";
 import { pluralize, TYPE_LABELS } from "../format";
-import { invalidateDocuments, useDirectory, useMe, useMembers, useProject } from "../queries";
+import { invalidateDocuments, useDirectory, useMe, useMembers, useProject, useTasks } from "../queries";
 import { VisibilityFields } from "./Home";
 
-type Tab = "documents" | "members" | "settings" | "trash";
+type Tab = "documents" | "tasks" | "members" | "settings" | "trash";
 
 /** Keeps a text input responsive while only updating the URL after typing pauses. */
 export function useDebounced<T>(value: T, ms = 250): T {
@@ -386,6 +387,7 @@ export function ProjectPage() {
   const [params, setParams] = useSearchParams();
   const { data: me } = useMe();
   const project = useProject(slug);
+  const tasks = useTasks(slug);
   const [adding, setAdding] = useState(false);
   const tab = (params.get("tab") ?? "documents") as Tab;
 
@@ -401,6 +403,7 @@ export function ProjectPage() {
   const canEdit = writable && (p.access === "owner" || p.access === "editor");
   const isOwner = writable && p.access === "owner";
 
+  const openTasks = tasks.data?.tasks.filter((t) => t.status !== "done").length;
   const setTab = (t: Tab) => setParams(t === "documents" ? {} : { tab: t });
 
   return (
@@ -433,6 +436,7 @@ export function ProjectPage() {
         onChange={setTab}
         tabs={[
           { id: "documents", label: "Documents" },
+          { id: "tasks", label: openTasks ? `Tasks (${openTasks})` : "Tasks" },
           { id: "members", label: "Members" },
           { id: "trash", label: "Trash", hidden: !canEdit },
           { id: "settings", label: "Settings", hidden: !isOwner },
@@ -441,6 +445,7 @@ export function ProjectPage() {
 
       <div className="tab-panel">
         {tab === "documents" && <DocumentsTab project={p} canEdit={canEdit && !p.archived} onNew={() => setAdding(true)} />}
+        {tab === "tasks" && <Tasks project={p.slug} canEdit={canEdit && !p.archived} />}
         {tab === "members" && <MembersTab project={p} />}
         {tab === "trash" && canEdit && <TrashTab project={p} />}
         {tab === "settings" && isOwner && <SettingsTab key={p.id} project={p} />}

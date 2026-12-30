@@ -32,12 +32,13 @@ import {
   TypeBadge,
 } from "../components/ui";
 import { bytes, dateTime, TYPE_LABELS } from "../format";
-import { invalidateDocuments, useDocument, useDocumentText, useComments, useContent, useMe, usePreviewLink, useProject, useVersions } from "../queries";
+import { invalidateDocuments, useDocument, useDocumentText, useComments, useContent, useMe, usePreviewLink, useProject, useTasks, useVersions } from "../queries";
 import { Comments } from "../components/Comments";
 import { ShareDialog } from "../components/ShareDialog";
 import { SummaryCard } from "../components/SummaryCard";
+import { GenerateTasksButton, Tasks } from "../components/Tasks";
 
-type Tab = "preview" | "source" | "history" | "diff" | "comments";
+type Tab = "preview" | "source" | "tasks" | "history" | "diff" | "comments";
 
 const PREVIEW_NOTES: Partial<Record<DocumentType, string>> = {
   react: "Rendered in a sandbox with React 19 and Tailwind loaded from public CDNs (esm.sh, unpkg, jsDelivr).",
@@ -364,6 +365,7 @@ export function DocumentPage() {
   const versions = useVersions(p, a);
   const [dialog, setDialog] = useState<"version" | "edit" | "delete" | "share" | null>(null);
   const comments = useComments(p, a);
+  const tasks = useTasks(p, a);
 
   const del = useMutation({
     mutationFn: () => api.delete(paths.document(p, a)),
@@ -414,6 +416,7 @@ export function DocumentPage() {
       return next;
     });
 
+  const openTasks = tasks.data?.tasks.filter((t) => t.status !== "done").length;
   const diffFrom = Number(params.get("from")) || Math.max(1, selected - 1);
   const diffTo = Number(params.get("to")) || selected;
 
@@ -435,6 +438,7 @@ export function DocumentPage() {
             {version && <DownloadLink project={p} doc={doc} version={version} />}
             {canEdit && !doc.deleted && (
               <>
+                <GenerateTasksButton project={p} slug={a} engines={me?.engines} busy={!!tasks.data?.running} onStarted={() => update({ tab: "tasks" })} />
                 <Button onClick={() => setDialog("share")}>Share</Button>
                 <Button onClick={() => setDialog("edit")}>Edit details</Button>
                 <Button variant="primary" onClick={() => setDialog("version")}>
@@ -510,6 +514,7 @@ export function DocumentPage() {
         tabs={[
           { id: "preview", label: "Preview", hidden: !doc.previewable },
           { id: "source", label: version && !isTextual(version.mimeType) ? "Text" : "Source" },
+          { id: "tasks", label: openTasks ? `Tasks (${openTasks})` : "Tasks" },
           { id: "history", label: `History (${list.length})` },
           { id: "diff", label: "Compare" },
           { id: "comments", label: comments.data?.length ? `Comments (${comments.data.length})` : "Comments" },
@@ -538,6 +543,8 @@ export function DocumentPage() {
               onCompare={(from, to) => update({ tab: "diff", from, to })}
             />
           )
+        ) : tab === "tasks" ? (
+          <Tasks project={p} document={doc} canEdit={canEdit && !doc.deleted} engines={me?.engines} />
         ) : tab === "comments" ? (
           <Comments
             project={p}
