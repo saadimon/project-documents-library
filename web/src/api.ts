@@ -66,6 +66,7 @@ export type EngineChoice = "claude" | "local";
 export type SummaryState = (
   | { state: "done"; summary: string; description: string; model: string; createdAt: string }
   | { state: "failed"; error: string; model: string }
+  | { state: "short"; minChars: number }
   | { state: "waiting" | "unavailable" | "queued" | "missing" | "none" }
 ) & { running: string | null; lastError: string | null };
 

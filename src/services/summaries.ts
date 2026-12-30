@@ -328,7 +328,7 @@ export function requestSummary(ctx: Ctx, actor: Actor, projectSlug: string, slug
   void summarizeNow(ctx, engine, f, by)
     .then((r) => (r.ok ? t.done("Summary written") : t.fail(r.error)))
     .catch((err: Error) => t.fail(err.message));
-  return summaryState(ctx, v.mime_type, v.blob_hash);
+  return summaryState(ctx, document.type, v.mime_type, v.blob_hash);
 }
 
 interface SummaryVersionRow {
@@ -376,25 +376,34 @@ export type SummaryState = (
   | { state: "queued" }
   /** Ready, and nothing here writes summaries by itself: someone can ask for one. */
   | { state: "missing" }
-  /** Nothing to summarize: a format with no text, or text too short to need it. */
+  /** Its text is under minChars, so it was left as it is: quicker to read than a summary. */
+  | { state: "short"; minChars: number }
+  /** Nothing to summarize: a format with no text, or a file with nothing in it. */
   | { state: "none" }
 ) & { running: string | null; lastError: string | null };
 
-export function summaryState(ctx: Ctx, mimeType: string, blobHash: string): SummaryState {
+export function summaryState(ctx: Ctx, type: DocumentType, mimeType: string, blobHash: string): SummaryState {
   const extra = { running: running.get(blobHash) ?? null, lastError: failures.get(blobHash) ?? null };
   const row = summaryRow(ctx, blobHash);
+  const visual = /^(image|video)\//.test(mimeType) && !isTextual(mimeType);
+  // Pictures are described however little text they hold; other files with a little text are left alone.
+  const short = () => {
+    const chars = visual ? 0 : documentText(ctx, type, mimeType, blobHash).replace(/\s/g, "").length;
+    return chars > 0 && chars < MIN_SUMMARY_CHARS;
+  };
   if (row?.status === "done") {
-    return row.summary || row.description
-      ? { state: "done", summary: row.summary, description: row.description, model: row.model, createdAt: row.created_at, ...extra }
-      : { state: "none", ...extra };
+    if (row.summary || row.description) {
+      return { state: "done", summary: row.summary, description: row.description, model: row.model, createdAt: row.created_at, ...extra };
+    }
+    return short() ? { state: "short", minChars: MIN_SUMMARY_CHARS, ...extra } : { state: "none", ...extra };
   }
   if (row) return { state: "failed", error: row.error ?? "Unknown error", model: row.model, ...extra };
   const kind = extractionFor(mimeType);
   if (!isTextual(mimeType) && !kind) return { state: "none", ...extra };
-  const visual = /^(image|video)\//.test(mimeType) && !isTextual(mimeType);
   if (kind && !extractedRow(ctx, blobHash) && !(visual && !canExtract(ctx, kind))) {
     return { state: canExtract(ctx, kind) ? "waiting" : "unavailable", ...extra };
   }
+  if (short()) return { state: "short", minChars: MIN_SUMMARY_CHARS, ...extra };
   return { state: ctx.config.llm ? "queued" : "missing", ...extra };
 }
 

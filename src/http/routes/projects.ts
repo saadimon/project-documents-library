@@ -273,10 +273,10 @@ export function projectRoutes(ctx: Ctx) {
    */
   app.get("/:project/documents/:document/text", (c) => {
     const q = query(c, z.object({ v: z.coerce.number().int().positive().optional() }));
-    const { version, blobHash } = documents.getContent(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), q.v);
+    const { version, blobHash, document } = documents.getContent(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), q.v);
     return c.json({
       ...textState(ctx, version.mimeType, blobHash),
-      summary: summaryState(ctx, version.mimeType, blobHash),
+      summary: summaryState(ctx, document.type, version.mimeType, blobHash),
       summaryHistory: summaryHistory(ctx, blobHash),
     });
   });

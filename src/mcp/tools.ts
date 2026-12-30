@@ -199,7 +199,7 @@ export const tools: Tool[] = [
           .slice(-MAX_COMMENTS)
           .map((c) => ({ author: c.author.name, version: c.version, body: c.body, createdAt: c.createdAt })),
       };
-      const summary = summaryState(ctx, v.mimeType, blobHash);
+      const summary = summaryState(ctx, detail.type, v.mimeType, blobHash);
       if (summary.state === "done") {
         Object.assign(meta, {
           ...(summary.summary ? { summary: summary.summary } : {}),

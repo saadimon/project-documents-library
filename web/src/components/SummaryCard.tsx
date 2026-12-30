@@ -81,7 +81,7 @@ export function SummaryCard({
   const done = s.state === "done";
   const verb = done ? "Regenerate" : s.state === "failed" ? "Try again" : "Summarize";
   const buttons =
-    canEdit && !s.running ? (
+    canEdit && !s.running && s.state !== "short" ? (
       <div className="summary-actions">
         {engines?.claude && (
           <Button size="sm" onClick={() => summarize.mutate("claude")} busy={summarize.isPending && summarize.variables === "claude"}>
@@ -157,6 +157,11 @@ export function SummaryCard({
       )}
       {choose.isError && <ErrorBox error={choose.error} />}
       {s.state === "failed" && !s.running && <p className="muted summary-status">Couldn't write a summary: {s.error}</p>}
+      {s.state === "short" && !s.running && (
+        <p className="muted summary-status">
+          Not summarized: at under {s.minChars} characters, this document is quicker to read than a summary would be.
+        </p>
+      )}
       {s.state === "queued" && !s.running && <p className="muted summary-status">Waiting for the local model to summarize it.</p>}
       {s.state === "missing" && !s.running && (
         <p className="muted summary-status">
