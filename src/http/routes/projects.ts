@@ -281,13 +281,13 @@ export function projectRoutes(ctx: Ctx) {
     });
   });
 
-  /** Summarizes a version now with the engine the person picks (their Claude, or the local model). */
+  /** Summarizes a version now with the engine the person picks (their Claude, on their default model or the one given, or the local model). */
   app.post("/:project/documents/:document/summary", async (c) => {
-    const input = await body(c, z.object({ engine: z.enum(["claude", "local"]), version: z.number().int().positive().optional() }));
-    return c.json(
-      { summary: requestSummary(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), input.version, input.engine) },
-      202,
+    const input = await body(
+      c,
+      z.object({ engine: z.enum(["claude", "local"]), model: z.string().trim().min(1).max(100).optional(), version: z.number().int().positive().optional() }),
     );
+    return c.json({ summary: await requestSummary(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), input) }, 202);
   });
 
   /** Puts one of the summaries written earlier back in use. */

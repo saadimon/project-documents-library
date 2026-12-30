@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { api, paths, type DocumentDetail, type EngineChoice, type Engines, type SummaryState, type Version } from "../api";
 import { useDocumentText } from "../queries";
+import { ModelMenu } from "./ModelMenu";
 import { Badge, Button, ErrorBox, Time } from "./ui";
 
 /**
@@ -54,8 +55,8 @@ export function SummaryCard({
   const qc = useQueryClient();
   const text = useDocumentText(project, doc.slug, version.version, true);
   const summarize = useMutation({
-    mutationFn: (engine: EngineChoice) =>
-      api.post(`${paths.document(project, doc.slug)}/summary`, { engine, version: version.version }),
+    mutationFn: (run: { engine: EngineChoice; model?: string }) =>
+      api.post(`${paths.document(project, doc.slug)}/summary`, { ...run, version: version.version }),
     onSuccess: () => {
       setViewing(null); // show the new one when it arrives
       void qc.invalidateQueries({ queryKey: ["text", project, doc.slug, version.version] });
@@ -84,12 +85,20 @@ export function SummaryCard({
     canEdit && !s.running && s.state !== "short" ? (
       <div className="summary-actions">
         {engines?.claude && (
-          <Button size="sm" onClick={() => summarize.mutate("claude")} busy={summarize.isPending && summarize.variables === "claude"}>
-            {verb} with Claude
-          </Button>
+          <span className="split">
+            <Button
+              size="sm"
+              title={`Uses ${engines.claude.model}, your default model`}
+              onClick={() => summarize.mutate({ engine: "claude" })}
+              busy={summarize.isPending && summarize.variables.engine === "claude"}
+            >
+              {verb} with Claude
+            </Button>
+            <ModelMenu size="sm" disabled={summarize.isPending} onPick={(model) => summarize.mutate({ engine: "claude", model })} />
+          </span>
         )}
         {engines?.local && (
-          <Button size="sm" variant="ghost" onClick={() => summarize.mutate("local")} busy={summarize.isPending && summarize.variables === "local"}>
+          <Button size="sm" variant="ghost" onClick={() => summarize.mutate({ engine: "local" })} busy={summarize.isPending && summarize.variables.engine === "local"}>
             {verb} with local model
           </Button>
         )}

@@ -6,7 +6,7 @@ import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { formatRef, parseRef } from "../lib/names.js";
 import { track } from "./activity.js";
 import { audit } from "./audit.js";
-import { engineFor } from "./claude-keys.js";
+import { engineForRun } from "./claude-keys.js";
 import type { Actor, Ctx } from "./context.js";
 import { loadDocument, type VersionRow } from "./documents.js";
 import { chatJson, engineLabel, sectionChars, type Engine } from "./llm.js";
@@ -298,13 +298,13 @@ function namedIn(content: string, value: string | null | undefined): string {
 }
 
 /**
- * Finds a document's tasks in the background with the engine the person picked. Returns at
+ * Finds a document's tasks in the background with the engine (and, for Claude, the model) the person picked. Returns at
  * once; progress shows in their notifications and on the Tasks tab. Tasks are saved after
  * each section, so a long document on a slow model keeps what it found if it is cut short.
  */
-export function generateTasks(ctx: Ctx, actor: Actor, projectSlug: string, slug: string, choice: "claude" | "local"): void {
+export async function generateTasks(ctx: Ctx, actor: Actor, projectSlug: string, slug: string, choice: "claude" | "local", model?: string): Promise<void> {
   const { document } = loadForTasks(ctx, actor, projectSlug, slug);
-  const engine = engineFor(ctx, actor, choice);
+  const engine = await engineForRun(ctx, actor, choice, model);
   if (running.has(document.id)) throw conflict(`Tasks are already being found by ${running.get(document.id)}`);
   const v = one<VersionRow>(ctx.db, "SELECT * FROM document_versions WHERE document_id = ? AND version = ?", document.id, document.latest_version)!;
   const label = engineLabel(ctx, engine);

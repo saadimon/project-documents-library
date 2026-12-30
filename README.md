@@ -203,6 +203,7 @@ A summary opens by saying what the document is and what it is for, then gives wh
 the document: a short note gets a sentence or two, a dense one gets points under bold topics. Documents under 500
 characters aren't summarized, and say so.
 Editors can **Summarize** or **Regenerate** a summary from the document page, choosing Claude or the local model.
+Claude runs on the model set in Settings; the arrow beside the button runs it once on another model instead.
 Summaries are kept per file, so a new version gets a new one; they are labelled with the model that wrote them.
 Regenerating keeps the earlier ones: step through them under the summary and choose **Use this version** on the best.
 
@@ -423,14 +424,14 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `POST uploads` | The file as the raw request body, streamed to disk; returns `{ upload, size, sha256 }` |
 | `GET projects/:p/documents/:a/content?v=N` | Raw bytes (latest version without `v`); supports `Range` |
 | `GET projects/:p/documents/:a/text?v=N` | Text read from a binary file: `{ state: "done", method, text }`, or `pending`, `failed`, `unavailable`, `none`; `text` for text formats. Also `summary`: its state, and the summary and description when done; and `summaryHistory`: every one written, and which is in use |
-| `POST projects/:p/documents/:a/summary` | Editors: `{ engine: "claude" \| "local", version? }`; writes or rewrites the summary in the background (202) |
+| `POST projects/:p/documents/:a/summary` | Editors: `{ engine: "claude" \| "local", model?, version? }` (`model`: a Claude model for this run, in place of your default); writes or rewrites the summary in the background (202) |
 | `PUT projects/:p/documents/:a/summary` | Editors: `{ id, version? }`; puts a summary from `summaryHistory` back in use |
 | `GET projects/:p/tasks?document&status` | A project's tasks, or one document's; `status` is `open`, `todo`, `doing` or `done` |
 | `GET projects/:p/tasks/export?format=csv\|md` | The same tasks as a file (same filters) |
 | `PATCH/DELETE projects/:p/tasks/:id` | Editors: change `{ title?, notes?, assignee?, dueDate?, status? }` / delete |
 | `DELETE projects/:p/tasks?document` | Editors: delete all of a document's tasks, or without `document` the whole project's; returns `{ deleted }` |
 | `POST projects/:p/documents/:a/tasks` | Editors: add a task `{ title, notes?, assignee?, dueDate? }` |
-| `POST projects/:p/documents/:a/tasks/generate` | Editors: `{ engine: "claude" \| "local" }`; finds tasks in the background (202) |
+| `POST projects/:p/documents/:a/tasks/generate` | Editors: `{ engine: "claude" \| "local", model? }`; finds tasks in the background (202) |
 | `POST suggestions` · `GET suggestions/:id` | `{ upload \| content, filename?, project, engine }`: start suggesting a title, description and tags for a file, then poll for the result. Only the person who started it can read it |
 | `GET activity` · `DELETE activity/:id` | Your background work (summaries, drafts being filled in) and its progress, for the last day |
 | `GET projects/:p/documents/:a/preview?v=N` | `{ url, version, expiresAt }`: a one-hour signed link to the rendered preview |

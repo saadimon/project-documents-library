@@ -56,8 +56,8 @@ export function taskRoutes(ctx: Ctx) {
 
   /** Finds tasks in the document in the background; GET …/tasks?document= shows them as they come. */
   app.post("/:project/documents/:document/tasks/generate", async (c) => {
-    const { engine } = await body(c, z.object({ engine: z.enum(["claude", "local"]) }));
-    tasks.generateTasks(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), engine);
+    const { engine, model } = await body(c, z.object({ engine: z.enum(["claude", "local"]), model: z.string().trim().min(1).max(100).optional() }));
+    await tasks.generateTasks(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), engine, model);
     return c.json({ started: true }, 202);
   });
 

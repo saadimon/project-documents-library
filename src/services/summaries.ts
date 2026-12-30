@@ -6,7 +6,7 @@ import { conflict, notFound } from "../lib/errors.js";
 import { formatRef, parseRef } from "../lib/names.js";
 import { track } from "./activity.js";
 import { audit } from "./audit.js";
-import { engineFor } from "./claude-keys.js";
+import { engineForRun } from "./claude-keys.js";
 import type { Actor, Ctx } from "./context.js";
 import { loadDocument, type VersionRow } from "./documents.js";
 import { canExtract, mimeCondition } from "./extract.js";
@@ -305,14 +305,20 @@ function versionOf(ctx: Ctx, documentId: string, version: number): VersionRow {
 }
 
 /**
- * Summarizes a version now with the engine the person picked, replacing any earlier summary.
+ * Summarizes a version now with the engine (and, for Claude, the model) the person picked, replacing any earlier summary.
  * Returns at once; the document page polls the state. Needs edit access, since everyone
  * with access sees the result.
  */
-export function requestSummary(ctx: Ctx, actor: Actor, projectSlug: string, slug: string, version: number | undefined, choice: "claude" | "local") {
+export async function requestSummary(
+  ctx: Ctx,
+  actor: Actor,
+  projectSlug: string,
+  slug: string,
+  run: { version?: number | undefined; engine: "claude" | "local"; model?: string | undefined },
+) {
   const { document } = loadDocument(ctx, actor, projectSlug, slug, "editor");
-  const v = versionOf(ctx, document.id, version ?? document.latest_version);
-  const engine = engineFor(ctx, actor, choice);
+  const v = versionOf(ctx, document.id, run.version ?? document.latest_version);
+  const engine = await engineForRun(ctx, actor, run.engine, run.model);
   if (running.has(v.blob_hash)) throw conflict(`This file is already being summarized by ${running.get(v.blob_hash)}`);
   const f = fileInfo({ ...v, type: document.type, title: document.title });
   const by = engine.kind === "claude" ? `${actor.user.name}'s Claude` : "the local model";

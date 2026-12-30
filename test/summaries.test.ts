@@ -96,6 +96,11 @@ describe("summaries", () => {
     expect((await admin.post("/api/projects/pantry/documents/recipe/summary", { engine: "claude" })).status).toBe(202);
     expect(await settled(admin, "/api/projects/pantry/documents/recipe/text")).toMatchObject({ state: "done", model: "claude-haiku-5-5" });
     expect(keysUsed.filter((k) => k.path === "/v1/messages").map((k) => k.key)).toEqual(["sk-ant-admin-key-0002"]);
+    // One run on another model the key can use; not on one that would reject the request.
+    expect((await admin.post("/api/projects/pantry/documents/recipe/summary", { engine: "claude", model: "claude-haiku-4-5" })).status).toBe(400);
+    expect((await admin.post("/api/projects/pantry/documents/recipe/summary", { engine: "claude", model: "claude-opus-5-5" })).status).toBe(202);
+    expect(await settled(admin, "/api/projects/pantry/documents/recipe/text")).toMatchObject({ state: "done", model: "claude-opus-5-5" });
+    expect((await admin.get("/api/auth/me")).body.claude.model).toBe("claude-haiku-5-5");
     expect(await search(member, "seville")).toEqual(["pantry/recipe"]);
 
     // A draft is filled in the background, without overwriting what the person typed.

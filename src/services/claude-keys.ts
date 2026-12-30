@@ -130,6 +130,19 @@ export function engineFor(ctx: Ctx, actor: Actor, choice: "claude" | "local"): E
   return engine;
 }
 
+/**
+ * The engine for one run: the person's default Claude model, or another one their key can
+ * use, checked with Anthropic first so a mistyped or unsuitable model fails here.
+ */
+export async function engineForRun(ctx: Ctx, actor: Actor, choice: "claude" | "local", model?: string): Promise<Engine> {
+  const engine = engineFor(ctx, actor, choice);
+  if (!model) return engine;
+  if (engine.kind !== "claude") throw badRequest("A model can only be chosen for Claude");
+  if (model === engine.model) return engine;
+  if (!(await modelsFor(engine.apiKey)).some((m) => m.id === model)) throw badRequest(`Your Claude API key can't use ${model}`);
+  return { ...engine, model };
+}
+
 /** Which engines this person can choose from, for the UI. */
 export function engineChoices(ctx: Ctx, actor: Actor) {
   const claude = claudeEngine(ctx, actor);

@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { api, paths, qs, type EngineChoice, type Engines, type Task, type TaskStatus } from "../api";
 import { pluralize } from "../format";
 import { useTasks } from "../queries";
+import { ModelMenu } from "./ModelMenu";
 import { Badge, Button, ConfirmDialog, CopyButton, Dialog, Empty, ErrorBox, Field, Spinner } from "./ui";
 
 type Show = "open" | "done" | "all";
@@ -35,7 +36,7 @@ export function GenerateTasksButton({
   const qc = useQueryClient();
   const [asking, setAsking] = useState(false);
   const generate = useMutation({
-    mutationFn: (engine: EngineChoice) => api.post(`${paths.document(project, slug)}/tasks/generate`, { engine }),
+    mutationFn: (run: { engine: EngineChoice; model?: string }) => api.post(`${paths.document(project, slug)}/tasks/generate`, run),
     onSuccess: () => {
       setAsking(false);
       void qc.invalidateQueries({ queryKey: ["tasks", project] });
@@ -47,9 +48,12 @@ export function GenerateTasksButton({
   const only: EngineChoice | null = engines?.claude && !engines.local ? "claude" : engines?.local && !engines.claude ? "local" : null;
   return (
     <>
-      <Button variant={variant} busy={busy || generate.isPending} onClick={() => (only ? generate.mutate(only) : setAsking(true))}>
-        Generate tasks
-      </Button>
+      <span className="split">
+        <Button variant={variant} busy={busy || generate.isPending} onClick={() => (only ? generate.mutate({ engine: only }) : setAsking(true))}>
+          Generate tasks
+        </Button>
+        {only === "claude" && <ModelMenu variant={variant} disabled={busy || generate.isPending} onPick={(model) => generate.mutate({ engine: "claude", model })} />}
+      </span>
       <Dialog open={asking} onClose={() => setAsking(false)} title="Generate tasks">
         <div className="stack">
           {engines?.claude || engines?.local ? (
@@ -57,12 +61,15 @@ export function GenerateTasksButton({
               <p>Reads the document and lists what it asks people to do. It runs in the background, and tasks already on the list stay as they are.</p>
               <div className="task-engines">
                 {engines.claude && (
-                  <Button variant="primary" onClick={() => generate.mutate("claude")} busy={generate.isPending && generate.variables === "claude"}>
-                    Use Claude ({engines.claude.model})
-                  </Button>
+                  <span className="split">
+                    <Button variant="primary" onClick={() => generate.mutate({ engine: "claude" })} busy={generate.isPending && generate.variables.engine === "claude"}>
+                      Use Claude ({engines.claude.model})
+                    </Button>
+                    <ModelMenu variant="primary" disabled={generate.isPending} onPick={(model) => generate.mutate({ engine: "claude", model })} />
+                  </span>
                 )}
                 {engines.local && (
-                  <Button onClick={() => generate.mutate("local")} busy={generate.isPending && generate.variables === "local"}>
+                  <Button onClick={() => generate.mutate({ engine: "local" })} busy={generate.isPending && generate.variables.engine === "local"}>
                     Use the local model ({engines.local.model})
                   </Button>
                 )}

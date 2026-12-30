@@ -1562,6 +1562,8 @@ a.btn {
 }
 .summary-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
   margin-left: auto;
 }
@@ -1578,6 +1580,68 @@ a.btn {
 }
 .summary-points li + li {
   margin-top: 6px;
+}
+/* A button with a caret beside it that opens a menu */
+.split {
+  display: inline-flex;
+}
+.split > .btn {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.split > .btn:only-child {
+  border-radius: var(--radius);
+}
+.menu-wrap {
+  display: inline-flex;
+}
+.menu-caret {
+  padding: 0 8px;
+  margin-left: 1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.btn-secondary.menu-caret {
+  margin-left: -1px;
+}
+.menu {
+  position: fixed;
+  z-index: 60;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+}
+.menu-heading,
+.menu-note {
+  margin: 0;
+  padding: 6px 8px 2px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.menu-note {
+  padding-bottom: 6px;
+}
+.menu-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--surface-2);
 }
 .summary-versions {
   display: flex;
