@@ -141,6 +141,8 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
   const qc = useQueryClient();
   const [apiKey, setApiKey] = useState("");
   const current = settings.configured ? settings.model : "";
+  // With a key saved, the field shows only on request, so nothing gets filled into it unnoticed.
+  const [replacing, setReplacing] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
   const model = picked ?? current;
   const models = useClaudeModels(settings.configured && settings.usable ? settings.hint : null);
@@ -161,6 +163,7 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
     onSuccess: () => {
       setApiKey("");
       setPicked(null);
+      setReplacing(false);
       refresh();
     },
   });
@@ -196,20 +199,24 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
           {!settings.usable && <strong> It can't be read since the server's secret key changed: enter it again.</strong>}
         </p>
       )}
-      <Field label={settings.configured ? "Replace the key" : "API key"} hint="Stored encrypted. It's never shown again, not even to admins.">
-        {(id) => (
-          <input
-            id={id}
-            className="input"
-            type="password"
-            autoComplete="off"
-            placeholder="sk-ant-…"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            required={!settings.configured}
-          />
-        )}
-      </Field>
+      {(!settings.configured || !settings.usable || replacing) && (
+        <Field label={settings.configured ? "New key" : "API key"} hint="Stored encrypted. It's never shown again, not even to admins.">
+          {(id) => (
+            // Masked text, not type="password": browsers fill saved logins into those, whatever autoComplete says.
+            <input
+              id={id}
+              className="input input-masked"
+              type="text"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="sk-ant-…"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              required={!settings.configured}
+            />
+          )}
+        </Field>
+      )}
       {settings.configured && settings.usable ? (
         <Field
           label="Model"
@@ -246,6 +253,17 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
         {settings.configured && (
           <Button variant="ghost" onClick={() => setRemoving(true)}>
             Remove key
+          </Button>
+        )}
+        {settings.configured && settings.usable && (
+          <Button
+            variant="ghost"
+            onClick={() => {
+              setApiKey("");
+              setReplacing(!replacing);
+            }}
+          >
+            {replacing ? "Keep current key" : "Replace key"}
           </Button>
         )}
         <Button type="submit" variant="primary" busy={save.isPending} disabled={!changed}>

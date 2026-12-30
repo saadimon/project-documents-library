@@ -84,6 +84,8 @@ export async function setClaudeKey(ctx: Ctx, actor: Actor, input: { apiKey?: str
   const existing = row(ctx, actor.user.id);
   const apiKey = input.apiKey?.trim() || (existing ? unseal(ctx.config.secretKey, existing.sealed_key) : null);
   if (!apiKey) throw badRequest("Enter your Claude API key");
+  // Password managers fill in login passwords here: never pass one on to Anthropic.
+  if (!apiKey.startsWith("sk-ant-")) throw badRequest("That isn't a Claude API key: they start with sk-ant-. Your browser may have filled in a saved password.");
   const offered = await modelsFor(apiKey);
   const find = (id: string | undefined) => offered.find((m) => m.id === id);
   const model = input.model ? find(input.model) : (find(existing?.model) ?? offered.find((m) => m.line === "haiku") ?? offered[0]);

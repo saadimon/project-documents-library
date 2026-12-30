@@ -76,6 +76,9 @@ describe("summaries", () => {
     await admin.post("/api/projects/pantry/documents", { slug: "recipe", content: long("Oranges, sugar and patience"), filename: "recipe.md" });
 
     expect((await member.put("/api/auth/me/claude", { apiKey: "sk-ant-bad-key-0000000000", model: "claude-haiku-5-5" })).status).toBe(400);
+    // A login password the browser filled in is refused here, not sent to Anthropic.
+    expect((await member.put("/api/auth/me/claude", { apiKey: "a-long-saved-login-password" })).status).toBe(400);
+    expect(keysUsed.map((k) => k.key)).not.toContain("a-long-saved-login-password");
     const saved = await member.put("/api/auth/me/claude", { apiKey: "sk-ant-member-key-0001" });
     expect(saved.body.claude).toMatchObject({ configured: true, hint: "0001", model: "claude-haiku-5-5" });
     // A model that would reject our requests is neither listed nor accepted.

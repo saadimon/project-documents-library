@@ -1666,6 +1666,9 @@ a.btn {
   flex-direction: column;
   gap: 16px;
 }
+.input-masked:not(:placeholder-shown) {
+  -webkit-text-security: disc;
+}
 .task-toolbar {
   display: flex;
   justify-content: space-between;
