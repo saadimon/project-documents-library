@@ -167,7 +167,7 @@ export function projectRoutes(ctx: Ctx) {
   app.post("/:project/documents", async (c) => {
     const { autofill, autofillModel, ...input } = await body(
       c,
-      saveSchema.extend({ autofill: z.enum(["claude", "local"]).optional(), autofillModel: z.string().trim().min(1).max(100).optional() }),
+      saveSchema.extend({ autofill: z.string().min(1).max(40).optional(), autofillModel: z.string().trim().min(1).max(100).optional() }),
     );
     const actor = actorOf(c);
     const engine = autofill ? await engineForRun(ctx, actor, autofill, autofillModel) : null; // refuse before saving if it can't run
@@ -289,7 +289,7 @@ export function projectRoutes(ctx: Ctx) {
   app.post("/:project/documents/:document/summary", async (c) => {
     const input = await body(
       c,
-      z.object({ engine: z.enum(["claude", "local"]), model: z.string().trim().min(1).max(100).optional(), version: z.number().int().positive().optional() }),
+      z.object({ engine: z.string().min(1).max(40), model: z.string().trim().min(1).max(100).optional(), version: z.number().int().positive().optional() }),
     );
     return c.json({ summary: await requestSummary(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), input) }, 202);
   });

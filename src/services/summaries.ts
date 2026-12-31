@@ -12,7 +12,7 @@ import { loadDocument, type VersionRow } from "./documents.js";
 import { canExtract, mimeCondition } from "./extract.js";
 import { clock, imageInput, videoFrames, type Frame } from "./frames.js";
 import { fileChanged } from "./live.js";
-import { chat, engineLabel, plainText, sectionChars, type Engine, type Image } from "./llm.js";
+import { chat, engineLabel, engineOwner, plainText, sectionChars, type Engine, type Image } from "./llm.js";
 import { VISIBLE_SQL, draftParams, draftVisibleSql, visibleParams } from "./projects.js";
 import { reindexFile } from "./search.js";
 import { documentText, extractedRow, summaryRow, type SummaryRow } from "./text.js";
@@ -319,14 +319,14 @@ export async function requestSummary(
   actor: Actor,
   projectSlug: string,
   slug: string,
-  run: { version?: number | undefined; engine: "claude" | "local"; model?: string | undefined },
+  run: { version?: number | undefined; engine: string; model?: string | undefined },
 ) {
   const { document } = loadDocument(ctx, actor, projectSlug, slug, "editor");
   const v = versionOf(ctx, document.id, run.version ?? document.latest_version);
   const engine = await engineForRun(ctx, actor, run.engine, run.model);
   if (running.has(v.blob_hash)) throw conflict(`This file is already being summarized by ${running.get(v.blob_hash)}`);
   const f = fileInfo({ ...v, type: document.type, title: document.title });
-  const by = engine.kind === "claude" ? `${actor.user.name}'s Claude` : "the local model";
+  const by = engineOwner(engine, actor.user.name);
   audit(ctx, actor, "document.summarize", "document", document.id, { version: v.version, engine: engineLabel(ctx, engine) });
   const t = track(ctx, actor.user.id, {
     kind: "summary",

@@ -43,6 +43,8 @@ export interface Me {
   sso: { email: string | null; connectedAt: string; lastLoginAt: string | null } | null;
   /** The person's own Claude API key: only its last characters are ever sent. */
   claude: ClaudeSettings;
+  /** Other model providers on offer (OpenAI, DeepSeek, Qwen…), with the person's key where they added one. */
+  providers: ProviderSettings[];
   /** Which models can write summaries and fill in forms for this person. */
   engines: Engines;
 }
@@ -60,8 +62,18 @@ export type ClaudeSettings =
 export interface Engines {
   local: { model: string; visionModel: string } | null;
   claude: { model: string } | null;
+  /** Other providers the person added a key for; `id` is the engine to ask for. */
+  others: { id: string; name: string; model: string }[];
 }
-export type EngineChoice = "claude" | "local";
+/** "claude", "local" or the id of one of `Engines.others`. */
+export type EngineChoice = string;
+
+/** A hosted model provider, and the person's key for it: only its last characters are ever sent. */
+export interface ProviderSettings {
+  id: string;
+  name: string;
+  key: { hint: string; model: string; usable: boolean; updatedAt: string } | null;
+}
 
 export type SummaryState = (
   | { state: "done"; summary: string; description: string; model: string; createdAt: string }

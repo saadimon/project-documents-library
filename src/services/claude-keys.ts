@@ -6,6 +6,7 @@ import { badRequest } from "../lib/errors.js";
 import { audit } from "./audit.js";
 import type { Actor, Ctx } from "./context.js";
 import type { Engine } from "./llm.js";
+import { providerEngines } from "./providers.js";
 import { requireWritable } from "./users.js";
 
 /**
@@ -129,14 +130,14 @@ export function claudeEngine(ctx: Ctx, actor: Actor): Engine | null {
   return r && apiKey ? { kind: "claude", apiKey, model: r.model } : null;
 }
 
-/** The engine a person asked for, or a 400 saying why it can't run. */
-export function engineFor(ctx: Ctx, actor: Actor, choice: "claude" | "local"): Engine {
+/** The engine a person asked for ("local", "claude" or a provider's id), or a 400 saying why it can't run. */
+export function engineFor(ctx: Ctx, actor: Actor, choice: string): Engine {
   if (choice === "local") {
     if (!ctx.config.llm) throw badRequest("This server has no local model set up (LLM_URL)");
     return { kind: "local" };
   }
-  const engine = claudeEngine(ctx, actor);
-  if (!engine) throw badRequest("Add your Claude API key in Settings first");
+  const engine = choice === "claude" ? claudeEngine(ctx, actor) : providerEngines(ctx, actor).find((e) => e.provider === choice);
+  if (!engine) throw badRequest(choice === "claude" ? "Add your Claude API key in Settings first" : "Add your API key for this provider in Settings first");
   return engine;
 }
 
@@ -144,7 +145,7 @@ export function engineFor(ctx: Ctx, actor: Actor, choice: "claude" | "local"): E
  * The engine for one run: the person's default Claude model, or another one their key can
  * use, checked with Anthropic first so a mistyped or unsuitable model fails here.
  */
-export async function engineForRun(ctx: Ctx, actor: Actor, choice: "claude" | "local", model?: string): Promise<Engine> {
+export async function engineForRun(ctx: Ctx, actor: Actor, choice: string, model?: string): Promise<Engine> {
   const engine = engineFor(ctx, actor, choice);
   if (!model) return engine;
   if (engine.kind !== "claude") throw badRequest("A model can only be chosen for Claude");
@@ -159,5 +160,7 @@ export function engineChoices(ctx: Ctx, actor: Actor) {
   return {
     local: ctx.config.llm ? { model: ctx.config.llm.model, visionModel: ctx.config.llm.visionModel } : null,
     claude: claude?.kind === "claude" ? { model: claude.model } : null,
+    /** Other providers the person added a key for; `id` is what to ask for as the engine. */
+    others: providerEngines(ctx, actor).map((e) => ({ id: e.provider, name: e.name, model: e.model })),
   };
 }

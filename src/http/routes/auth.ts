@@ -4,6 +4,7 @@ import { z } from "zod";
 import { publicUser, type Ctx } from "../../services/context.js";
 import { AppError } from "../../lib/errors.js";
 import * as claude from "../../services/claude-keys.js";
+import * as providers from "../../services/providers.js";
 import * as oidc from "../../services/oidc.js";
 import * as users from "../../services/users.js";
 import { actorOf, SESSION_COOKIE, type C, type Env } from "../env.js";
@@ -75,6 +76,7 @@ export function authRoutes(ctx: Ctx) {
       hasPassword: actor.user.password_hash !== "",
       sso: oidc.identityOf(ctx, actor),
       claude: claude.claudeSettings(ctx, actor),
+      providers: providers.providerSettings(ctx, actor),
       engines: claude.engineChoices(ctx, actor),
     });
   });
@@ -94,6 +96,22 @@ export function authRoutes(ctx: Ctx) {
 
   app.delete("/me/claude", (c) => {
     claude.removeClaudeKey(ctx, actorOf(c));
+    return c.body(null, 204);
+  });
+
+  /** The person's own keys for other model providers (OpenAI, DeepSeek, Qwen…). Never sent back. */
+  app.post("/me/providers/:id/models", async (c) => {
+    const { apiKey } = await body(c, z.object({ apiKey: z.string().max(300).optional() }));
+    return c.json({ models: await providers.providerModels(ctx, actorOf(c), c.req.param("id"), apiKey) });
+  });
+
+  app.put("/me/providers/:id", async (c) => {
+    const input = await body(c, z.object({ apiKey: z.string().max(300).optional(), model: z.string().trim().min(1).max(100) }));
+    return c.json({ providers: await providers.setProviderKey(ctx, actorOf(c), c.req.param("id"), input) });
+  });
+
+  app.delete("/me/providers/:id", (c) => {
+    providers.removeProviderKey(ctx, actorOf(c), c.req.param("id"));
     return c.body(null, 204);
   });
 

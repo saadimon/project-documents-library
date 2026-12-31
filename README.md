@@ -177,7 +177,7 @@ Documents can carry an AI-written summary, shown on the document page and search
 get a description of what they show, and videos a description of their frames, so photos, diagrams and recordings
 become searchable by what is in them. Summaries are written from the text read from the file (see above), so a
 recording's summary comes from its transcript, plus the file name, which often says what a document is. They are
-generated three ways, and all three can be used side by side:
+generated four ways, which can be used side by side:
 
 - **Local model** (`LLM_URL`): an OpenAI-compatible chat server such as Ollama summarizes new documents in the
   background, one at a time. It also describes images and video frames, so it needs a vision model; `gemma3:4b`
@@ -195,6 +195,13 @@ generated three ways, and all three can be used side by side:
   updating the app; it starts on the newest Claude Haiku, the cheapest. They can then
   ask for a summary on any document they can edit, billed to their own key. A key from a Claude subscription
   (Pro, Max) can't be used here: Anthropic only allows those in its own apps.
+- **A personal key for another provider**: in **Settings → Other AI providers**, anyone can add their own API key
+  for OpenAI, Google Gemini, DeepSeek, Qwen (Alibaba Cloud), GLM (Zhipu / Z.ai), Kimi (Moonshot), Doubao
+  (Volcengine Ark) or MiniMax, and choose a model from the list that key can use. Qwen, GLM, Kimi and MiniMax
+  are listed twice, since their mainland China and international services take different keys. The provider then
+  appears beside Claude wherever a summary, task generation or form autofill is started. The list of providers is
+  fixed ([`src/lib/llm-providers.ts`](src/lib/llm-providers.ts)), so a key only ever goes to the provider it was
+  added for. Images and video need a model that accepts pictures.
 - **Claude through MCP**: someone who has connected Claude (see [MCP server](#mcp-server)) can ask it to "summarize
   the documents that need it". Claude calls `next_document_to_summarize`, reads the document, and saves its summary
   with `save_summary`, using their Claude plan and no API key.
@@ -427,6 +434,8 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET/POST auth/tokens` · `DELETE auth/tokens/:id` | Personal API tokens `{ name, readOnly? }` |
 | `PUT auth/me/claude` · `DELETE auth/me/claude` | Your Claude API key, model and the models offered for single runs `{ apiKey?, model?, menuModels? }`; the key is checked with Anthropic before it is saved. `GET auth/me` returns only its last characters |
 | `GET auth/me/claude/models` | The Claude models your saved key can use, by family from most to least capable, newest first within each |
+| `PUT auth/me/providers/:id` · `DELETE auth/me/providers/:id` | Your API key and model for another provider `{ apiKey?, model }` (`openai`, `gemini`, `deepseek`, `qwen`, `glm`, `kimi`, `doubao`, `minimax`, and `-intl` variants); checked with the provider before it is saved. `GET auth/me` lists the providers and returns only a key's last characters |
+| `POST auth/me/providers/:id/models` | `{ apiKey? }`: the models that key, or your saved one, can use there |
 | `GET admin/directory` | Active users (any member), for adding project members |
 | `GET admin/users` · `PATCH admin/users/:id` | Admin: `{ name?, role?, disabled? }` |
 | `GET/POST admin/invites` · `DELETE admin/invites/:id` | Admin: `{ email?, role? }`; returns a one-time `url` |
@@ -449,14 +458,14 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `POST uploads` | The file as the raw request body, streamed to disk; returns `{ upload, size, sha256 }` |
 | `GET projects/:p/documents/:a/content?v=N` | Raw bytes (latest version without `v`); supports `Range` |
 | `GET projects/:p/documents/:a/text?v=N` | Text read from a binary file: `{ state: "done", method, text }`, or `pending`, `failed`, `unavailable`, `none`; `text` for text formats. Also `summary`: its state, and the summary and description when done; and `summaryHistory`: every one written, and which is in use |
-| `POST projects/:p/documents/:a/summary` | Editors: `{ engine: "claude" \| "local", model?, version? }` (`model`: a Claude model for this run, in place of your default); writes or rewrites the summary in the background (202) |
+| `POST projects/:p/documents/:a/summary` | Editors: `{ engine: "claude" \| "local" \| a provider id, model?, version? }` (`model`: a Claude model for this run, in place of your default); writes or rewrites the summary in the background (202) |
 | `PUT projects/:p/documents/:a/summary` | Editors: `{ id, version? }`; puts a summary from `summaryHistory` back in use |
 | `GET projects/:p/tasks?document&status` | A project's tasks, or one document's; `status` is `open`, `todo`, `doing` or `done` |
 | `GET projects/:p/tasks/export?format=csv\|md` | The same tasks as a file (same filters) |
 | `PATCH/DELETE projects/:p/tasks/:id` | Editors: change `{ title?, notes?, assignee?, dueDate?, status? }` / delete |
 | `DELETE projects/:p/tasks?document` | Editors: delete all of a document's tasks, or without `document` the whole project's; returns `{ deleted }` |
 | `POST projects/:p/documents/:a/tasks` | Editors: add a task `{ title, notes?, assignee?, dueDate? }` |
-| `POST projects/:p/documents/:a/tasks/generate` | Editors: `{ engine: "claude" \| "local", model? }`; finds tasks in the background (202) |
+| `POST projects/:p/documents/:a/tasks/generate` | Editors: `{ engine: "claude" \| "local" \| a provider id, model? }`; finds tasks in the background (202) |
 | `GET projects/:p/board` | Whether the server has a task board, and what the project is connected to (never the token) |
 | `POST projects/:p/board/choices` | Owners: `{ token? }`; the board projects, boards and columns the token can see |
 | `PUT/DELETE projects/:p/board` | Owners: connect `{ token?, project, board, columns: { todo, doing, done } }` / disconnect |

@@ -8,7 +8,7 @@ import { track } from "./activity.js";
 import { engineForRun } from "./claude-keys.js";
 import type { Actor, Ctx } from "./context.js";
 import { addTags, loadDocument, updateDocument, type VersionRow } from "./documents.js";
-import { chatJson, engineLabel, type Engine } from "./llm.js";
+import { chatJson, engineLabel, engineOwner, type Engine } from "./llm.js";
 import { draftParams, draftVisibleSql, loadProject } from "./projects.js";
 import { readForModel } from "./reading.js";
 import { fileInfo, summarizeNow } from "./summaries.js";
@@ -56,7 +56,8 @@ export interface SuggestInput {
   filename?: string | undefined;
   mimeType?: string | undefined;
   project?: string | undefined;
-  engine: "claude" | "local";
+  /** "local", "claude" or a provider's id. */
+  engine: string;
   /** For Claude: a model other than the person's default, for this run. */
   model?: string | undefined;
 }
@@ -111,7 +112,7 @@ export function fillDraft(
     message: "Reading the file",
   });
   const engine: Engine = { ...chosen, signal: t.signal };
-  const input: SuggestInput = { filename: v.filename ?? document.title, mimeType: v.mime_type, engine: engine.kind };
+  const input: SuggestInput = { filename: v.filename ?? document.title, mimeType: v.mime_type, engine: engine.kind === "api" ? engine.provider : engine.kind };
   void (async () => {
     const s = await suggest(ctx, engine, input, v.blob_hash, projectTags, t.step);
     const current = loadDocument(ctx, actor, projectSlug, slug, "editor").document;
@@ -123,7 +124,7 @@ export function fillDraft(
     if (!given.tags && !tagsOf(ctx, current.id).length && s.tags.length) addTags(ctx, actor, projectSlug, slug, s.tags);
     const title = patch.title ?? current.title;
     t.step("Writing the summary");
-    const by = engine.kind === "claude" ? `${actor.user.name}'s Claude` : "the local model";
+    const by = engineOwner(engine, actor.user.name);
     // An image's description, written while filling in, is already its summary.
     const summary = summaryRow(ctx, v.blob_hash)?.status === "done" ? { ok: true as const } : await summarizeNow(ctx, engine, fileInfo({ ...v, type: current.type, title }), by);
     t.done(summary.ok ? "Ready to review" : `Filled in, but the summary failed: ${summary.error}`, title);
@@ -155,7 +156,7 @@ async function suggest(
   const mime = input.mimeType || inferMime(type, input.filename);
   const { text, shows } = hash ? await readForModel(ctx, engine, { hash, mime, type, name }, step) : { text: input.content ?? "", shows: "" };
   step("Filling in the form");
-  const head = text.trim().slice(0, engine.kind === "claude" ? 60_000 : 6_000);
+  const head = text.trim().slice(0, engine.kind === "claude" ? 60_000 : engine.kind === "api" ? 30_000 : 6_000);
   const prompt = [
     `File name: "${name}"`,
     projectTags.length ? `Tags already used in this project: ${projectTags.join(", ")}` : "",

@@ -223,7 +223,7 @@ export function SaveDocumentDialog({
     onClose();
   };
 
-  // Who fills in the form: Claude on the default model or one from the person's run menu, or the local model.
+  // Who fills in the form: Claude on the default model or one from the person's run menu, another provider, or the local model.
   const claude = me?.claude.configured ? me.claude : null;
   const fillers = [
     ...(autofill.available.includes("claude") && claude
@@ -232,10 +232,11 @@ export function SaveDocumentDialog({
           label: `with Claude (${id})`,
         }))
       : []),
+    ...(me?.engines.others ?? []).map((o) => ({ value: o.id, label: `with ${o.name} (${o.model})` })),
     ...(autofill.available.includes("local") ? [{ value: "local", label: "with the local model" }] : []),
   ];
   const pickFiller = (value: string) => {
-    autofill.setEngine(value === "local" ? "local" : "claude");
+    autofill.setEngine(value.startsWith("claude:") ? "claude" : value);
     autofill.setModel(value.startsWith("claude:") ? value.slice("claude:".length) : null);
   };
 

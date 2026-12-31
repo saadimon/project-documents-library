@@ -25,7 +25,7 @@ export interface AutofillInput {
  * model picked for this form in place of the person's default; null means the default.
  */
 export function useAutofill(engines: Engines | undefined, apply: (s: Suggestion) => void) {
-  const available: EngineChoice[] = [...(engines?.claude ? (["claude"] as const) : []), ...(engines?.local ? (["local"] as const) : [])];
+  const available: EngineChoice[] = [...(engines?.claude ? ["claude"] : []), ...(engines?.others ?? []).map((o) => o.id), ...(engines?.local ? ["local"] : [])];
   const [engine, setEngine] = useState<EngineChoice | null>(null);
   const chosen = engine && available.includes(engine) ? engine : (available[0] ?? null);
   const [picked, setModel] = useState<string | null>(null);

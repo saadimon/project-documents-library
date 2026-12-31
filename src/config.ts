@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { LLM_PROVIDERS, type LlmProvider } from "./lib/llm-providers.js";
 
 export interface Config {
   port: number;
@@ -50,6 +51,8 @@ export interface Config {
    * address with their tokens. null: no board sync.
    */
   boardUrl: string | null;
+  /** The hosted model providers people can add their own keys for. Not an env setting: tests swap it for a stand-in. */
+  providers: LlmProvider[];
 }
 
 function str(name: string): string | undefined {
@@ -146,6 +149,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     llm: llmConfig(),
     oidc: oidcConfig(),
     boardUrl: str("BOARD_URL") ? url("BOARD_URL", str("BOARD_URL")!) : null,
+    providers: LLM_PROVIDERS,
     webDir: path.resolve(str("WEB_DIR") ?? path.join(here, "web")),
     ...overrides,
     previewPort,

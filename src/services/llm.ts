@@ -6,13 +6,19 @@ import { slowPost } from "../lib/slow-post.js";
 import type { Ctx } from "./context.js";
 
 /**
- * Calls a language model for summaries, descriptions and form suggestions, through one of two
+ * Calls a language model for summaries, descriptions and form suggestions, through one of three
  * engines: the server's local model (any OpenAI-compatible chat server; Ollama by default),
- * or a person's own Claude, with their API key. Everything sent is document content, so the
+ * a person's own Claude, or another hosted provider (OpenAI, DeepSeek, Qwen…; see
+ * lib/llm-providers.ts), each with that person's API key. Everything sent is document content, so the
  * prompts keep it apart from the instructions, and output is shown as plain text, never markup.
  */
 
-export type Engine = ({ kind: "local" } | { kind: "claude"; apiKey: string; model: string }) & {
+export type Engine = (
+  | { kind: "local" }
+  | { kind: "claude"; apiKey: string; model: string }
+  /** A hosted provider speaking the OpenAI chat API at `url`; `name` is how people know it. */
+  | { kind: "api"; provider: string; name: string; url: string; apiKey: string; model: string }
+) & {
   /**
    * Set for a job its person can stop (see activity.ts). Aborting it drops the request in
    * flight and refuses the job's later ones, all with StoppedError.
@@ -26,6 +32,7 @@ export type Engine = ({ kind: "local" } | { kind: "claude"; apiKey: string; mode
  */
 const LOCAL_TIMEOUT_MS = 30 * 60_000;
 const CLAUDE_TIMEOUT_MS = 5 * 60_000;
+const HOSTED_TIMEOUT_MS = 5 * 60_000;
 
 export interface Image {
   mime: string;
@@ -36,21 +43,26 @@ export interface ChatRequest {
   system: string;
   prompt: string;
   images?: Image[];
-  /** The answer's length: local models stop here. Claude is told the length in the prompt instead. */
+  /** The answer's length: local models stop here. Hosted models are told the length in the prompt instead. */
   maxTokens: number;
 }
 
+/** Whose model is at work, as shown while it runs: "the local model", "Mira's Claude", "Mira's DeepSeek". */
+export const engineOwner = (engine: Engine, person: string) =>
+  engine.kind === "local" ? "the local model" : `${person}'s ${engine.kind === "claude" ? "Claude" : engine.name}`;
+
 /** Who wrote a result, as shown beside it. */
 export function engineLabel(ctx: Ctx, engine: Engine, vision = false): string {
-  if (engine.kind === "claude") return engine.model;
+  if (engine.kind !== "local") return engine.model;
   return vision ? ctx.config.llm!.visionModel : ctx.config.llm!.model;
 }
 
 /**
  * How much text one request may carry. Small local models default to a 4,096-token context,
- * so their text goes in sections; Claude reads a whole long document at once.
+ * so their text goes in sections; Claude reads a whole long document at once. Other hosted
+ * models vary, and count a Chinese character as about a token, so they get what fits a 32k context.
  */
-export const sectionChars = (engine: Engine) => (engine.kind === "claude" ? 400_000 : 8_000);
+export const sectionChars = (engine: Engine) => (engine.kind === "claude" ? 400_000 : engine.kind === "api" ? 30_000 : 8_000);
 
 /**
  * One completion. Throws TransientError while the server is unreachable, overloaded or lacks
@@ -58,10 +70,10 @@ export const sectionChars = (engine: Engine) => (engine.kind === "claude" ? 400_
  * job, and Error when this input is the problem.
  */
 export async function chat(ctx: Ctx, engine: Engine, req: ChatRequest): Promise<string> {
-  return engine.kind === "claude" ? claudeChat(engine, req) : localChat(ctx, engine, req);
+  return engine.kind === "claude" ? claudeChat(engine, req) : openAiChat(ctx, engine, req);
 }
 
-/** A completion that must match `schema`; both engines are asked for JSON. */
+/** A completion that must match `schema`; every engine is asked for JSON. */
 export async function chatJson<S extends z.ZodType>(ctx: Ctx, engine: Engine, req: ChatRequest, schema: S): Promise<z.infer<S>> {
   if (engine.kind === "claude") {
     const res = await claudeCall(engine, () =>
@@ -79,25 +91,29 @@ export async function chatJson<S extends z.ZodType>(ctx: Ctx, engine: Engine, re
     if (res.parsed_output == null) throw new Error(`${engine.model} didn't return the expected fields`);
     return res.parsed_output as z.infer<S>;
   }
-  const raw = await localChat(ctx, engine, req, true);
+  const raw = await openAiChat(ctx, engine, req, true);
   let value: unknown;
   try {
-    value = JSON.parse(raw.replace(/^```(?:json)?\s*|\s*```$/g, ""));
+    // Reasoning models may think aloud first, and some wrap the object in a code fence.
+    value = JSON.parse(raw.replace(/<think>[\s\S]*?<\/think>/g, "").trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
   } catch {
-    throw new Error(`${ctx.config.llm!.model} didn't return JSON`);
+    throw new Error(`${engineLabel(ctx, engine)} didn't return JSON`);
   }
   const parsed = schema.safeParse(value);
-  if (!parsed.success) throw new Error(`${ctx.config.llm!.model} didn't return the expected fields`);
+  if (!parsed.success) throw new Error(`${engineLabel(ctx, engine)} didn't return the expected fields`);
   return parsed.data;
 }
 
-// ------------------------------------------------------------------------- local
+// ------------------------------------------------- local and other hosted models
 
-async function localChat(ctx: Ctx, engine: Engine, req: ChatRequest, json = false): Promise<string> {
+/** The OpenAI chat API: the local model server, or a hosted provider with the person's key. */
+async function openAiChat(ctx: Ctx, engine: Exclude<Engine, { kind: "claude" }>, req: ChatRequest, json = false): Promise<string> {
   if (engine.signal?.aborted) throw new StoppedError();
-  const { url, model: textModel, visionModel } = ctx.config.llm!;
-  const model = req.images?.length ? visionModel : textModel;
-  const host = new URL(url).host;
+  const hosted = engine.kind === "api";
+  const base = hosted ? engine.url : `${ctx.config.llm!.url}/v1`;
+  const model = hosted ? engine.model : req.images?.length ? ctx.config.llm!.visionModel : ctx.config.llm!.model;
+  const host = hosted ? engine.name : new URL(base).host;
+  const timeout = hosted ? HOSTED_TIMEOUT_MS : LOCAL_TIMEOUT_MS;
   const content = req.images?.length
     ? [
         { type: "text", text: req.prompt },
@@ -110,20 +126,24 @@ async function localChat(ctx: Ctx, engine: Engine, req: ChatRequest, json = fals
       { role: "system", content: req.system },
       { role: "user", content },
     ],
-    temperature: 0.2,
-    max_tokens: req.maxTokens,
+    // Hosted models differ on these (reasoning models refuse a temperature, and spend the
+    // token limit on thinking), so they get their defaults and the length the prompt asks for.
+    ...(hosted ? {} : { temperature: 0.2, max_tokens: req.maxTokens }),
     ...(json ? { response_format: { type: "json_object" } } : {}),
   });
   let res: { status: number; text: string };
   try {
-    res = await slowPost(`${url}/v1/chat/completions`, { "content-type": "application/json" }, Buffer.from(payload), LOCAL_TIMEOUT_MS, engine.signal);
+    const headers = { "content-type": "application/json", ...(hosted ? { authorization: `Bearer ${engine.apiKey}` } : {}) };
+    res = await slowPost(`${base}/chat/completions`, headers, Buffer.from(payload), timeout, engine.signal);
   } catch (err) {
     if (engine.signal?.aborted) throw new StoppedError();
-    if ((err as Error).name === "TimeoutError") throw new Error(`${model} took longer than ${LOCAL_TIMEOUT_MS / 60_000} minutes`);
+    if ((err as Error).name === "TimeoutError") throw new Error(`${model} took longer than ${timeout / 60_000} minutes`);
     throw new TransientError(`Can't reach ${host} (${networkReason(err)})`);
   }
   if (res.status < 200 || res.status > 299) {
     const detail = res.text.slice(0, 300);
+    if (hosted && (res.status === 401 || res.status === 403)) throw new Error(`${host} rejected your API key, or it can't use ${model}. Update it in Settings.`);
+    if (hosted && res.status === 404) throw new Error(`${host} has no model "${model}". Choose another in Settings.`);
     if (res.status === 404) throw new TransientError(`${host} has no model "${model}" (for Ollama: ollama pull ${model})`);
     if (res.status >= 500 || res.status === 429) throw new TransientError(`${host} answered ${res.status}: ${detail}`);
     throw new Error(`${model} refused the request: ${res.status} ${detail}`);

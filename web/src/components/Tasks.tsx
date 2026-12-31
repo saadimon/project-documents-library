@@ -46,7 +46,8 @@ export function GenerateTasksButton({
     },
     onError: () => setAsking(true), // the dialog shows why
   });
-  const only: EngineChoice | null = engines?.claude && !engines.local ? "claude" : engines?.local && !engines.claude ? "local" : null;
+  const choices: EngineChoice[] = [...(engines?.claude ? ["claude"] : []), ...(engines?.others ?? []).map((o) => o.id), ...(engines?.local ? ["local"] : [])];
+  const only = choices.length === 1 ? choices[0]! : null;
   return (
     <>
       <span className="split">
@@ -57,7 +58,7 @@ export function GenerateTasksButton({
       </span>
       <Dialog open={asking} onClose={() => setAsking(false)} title="Generate tasks">
         <div className="stack">
-          {engines?.claude || engines?.local ? (
+          {engines && choices.length ? (
             <>
               <p>Reads the document and lists what it asks people to do. It runs in the background, and tasks already on the list stay as they are.</p>
               <div className="task-engines">
@@ -69,13 +70,20 @@ export function GenerateTasksButton({
                     <ModelMenu variant="primary" disabled={generate.isPending} onPick={(model) => generate.mutate({ engine: "claude", model })} />
                   </span>
                 )}
+                {engines.others.map((o) => (
+                  <Button key={o.id} variant={engines.claude ? "secondary" : "primary"} onClick={() => generate.mutate({ engine: o.id })} busy={generate.isPending && generate.variables.engine === o.id}>
+                    Use {o.name} ({o.model})
+                  </Button>
+                ))}
                 {engines.local && (
                   <Button onClick={() => generate.mutate({ engine: "local" })} busy={generate.isPending && generate.variables.engine === "local"}>
                     Use the local model ({engines.local.model})
                   </Button>
                 )}
               </div>
-              {engines.claude && <p className="hint">Claude uses your own API key. The local model is free but can take several minutes.</p>}
+              {(engines.claude || engines.others.length > 0) && engines.local && (
+                <p className="hint">Claude and other providers use your own API keys. The local model is free but can take several minutes.</p>
+              )}
             </>
           ) : (
             <p>

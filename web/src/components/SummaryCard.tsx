@@ -97,6 +97,18 @@ export function SummaryCard({
             <ModelMenu size="sm" disabled={summarize.isPending} onPick={(model) => summarize.mutate({ engine: "claude", model })} />
           </span>
         )}
+        {engines?.others.map((o) => (
+          <Button
+            key={o.id}
+            size="sm"
+            variant={engines.claude ? "ghost" : "secondary"}
+            title={`Uses ${o.model}, with your own key`}
+            onClick={() => summarize.mutate({ engine: o.id })}
+            busy={summarize.isPending && summarize.variables.engine === o.id}
+          >
+            {verb} with {o.name}
+          </Button>
+        ))}
         {engines?.local && (
           <Button size="sm" variant="ghost" onClick={() => summarize.mutate({ engine: "local" })} busy={summarize.isPending && summarize.variables.engine === "local"}>
             {verb} with local model
@@ -175,7 +187,7 @@ export function SummaryCard({
       {s.state === "missing" && !s.running && (
         <p className="muted summary-status">
           No summary yet.{" "}
-          {!engines?.claude && (
+          {!engines?.claude && !engines?.others.length && (
             <>
               Add your Claude API key in <Link to="/settings">Settings</Link>, or ask Claude to summarize it through the
               MCP connector.

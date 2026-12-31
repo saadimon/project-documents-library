@@ -418,4 +418,18 @@ export const migrations: string[] = [
   ALTER TABLE tasks ADD COLUMN ticket_url TEXT;
   ALTER TABLE tasks ADD COLUMN ticket_synced TEXT; -- JSON: the fields as both sides last agreed
   `,
+
+  // 14: People's own API keys for hosted model providers other than Claude (OpenAI, DeepSeek,
+  // Qwen…), sealed: one key and one model per provider.
+  `
+  CREATE TABLE provider_keys (
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider   TEXT NOT NULL,            -- an id from lib/llm-providers.ts
+    sealed_key TEXT NOT NULL,
+    key_hint   TEXT NOT NULL,            -- its last characters, for the settings page
+    model      TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, provider)
+  );
+  `,
 ];

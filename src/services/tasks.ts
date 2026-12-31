@@ -11,7 +11,7 @@ import { engineForRun } from "./claude-keys.js";
 import type { Actor, Ctx } from "./context.js";
 import { loadDocument, type VersionRow } from "./documents.js";
 import { projectChanged } from "./live.js";
-import { chatJson, engineLabel, sectionChars, type Engine } from "./llm.js";
+import { chatJson, engineLabel, engineOwner, sectionChars, type Engine } from "./llm.js";
 import { StoppedError } from "../lib/background.js";
 import { draftParams, draftVisibleSql, loadProject } from "./projects.js";
 import { readForModel } from "./reading.js";
@@ -364,7 +364,7 @@ function peopleIn(ctx: Ctx, projectId: string): string[] {
  * once; progress shows in their notifications and on the Tasks tab. Tasks are saved after
  * each section, so a long document on a slow model keeps what it found if it fails or is stopped.
  */
-export async function generateTasks(ctx: Ctx, actor: Actor, projectSlug: string, slug: string, choice: "claude" | "local", model?: string): Promise<void> {
+export async function generateTasks(ctx: Ctx, actor: Actor, projectSlug: string, slug: string, choice: string, model?: string): Promise<void> {
   const { project, document } = loadForTasks(ctx, actor, projectSlug, slug);
   const chosen = await engineForRun(ctx, actor, choice, model);
   if (running.has(document.id)) throw conflict(`Tasks are already being found by ${running.get(document.id)}`);
@@ -373,7 +373,7 @@ export async function generateTasks(ctx: Ctx, actor: Actor, projectSlug: string,
   audit(ctx, actor, "document.tasks", "document", document.id, { version: v.version, engine: label });
   const t = track(ctx, actor.user.id, { kind: "tasks", title: document.title, project: projectSlug, slug, message: "Reading the file" });
   const engine: Engine = { ...chosen, signal: t.signal };
-  running.set(document.id, engine.kind === "claude" ? `${actor.user.name}'s Claude` : "the local model");
+  running.set(document.id, engineOwner(engine, actor.user.name));
   projectChanged(ctx, project.id);
   let added = 0;
   const count = () => `${added} task${added === 1 ? "" : "s"} added`;

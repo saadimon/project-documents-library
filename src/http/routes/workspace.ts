@@ -37,7 +37,7 @@ export function workspaceRoutes(ctx: Ctx) {
         filename: z.string().max(255).optional(),
         mimeType: z.string().max(255).optional(),
         project: z.string().max(100).optional(),
-        engine: z.enum(["claude", "local"]),
+        engine: z.string().min(1).max(40),
         model: z.string().trim().min(1).max(100).optional(),
       }),
     );

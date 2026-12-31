@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
-import { api, ssoStartUrl, type ApiToken, type ClaudeModel, type ClaudeSettings, type Connection } from "../api";
+import { api, ssoStartUrl, type ApiToken, type ClaudeModel, type ClaudeSettings, type Connection, type ProviderSettings } from "../api";
 import { Badge, Button, ConfirmDialog, CopyButton, ErrorBox, Field, PageHeader, Spinner, Time } from "../components/ui";
 import { useAuthStatus, useClaudeModels, useConnections, useMe, useTokens } from "../queries";
 
@@ -316,6 +316,147 @@ function Claude({ settings }: { settings: ClaudeSettings }) {
   );
 }
 
+/** One provider's key: add it, change its model, or remove it. */
+function ProviderKey({ provider: p, onDone }: { provider: ProviderSettings; onDone: () => void }) {
+  const qc = useQueryClient();
+  const [apiKey, setApiKey] = useState("");
+  const [model, setModel] = useState(p.key?.model ?? "");
+  /** What the key can use, once asked; empty when the provider has no list to give. */
+  const [models, setModels] = useState<string[] | null>(null);
+  const path = `/auth/me/providers/${p.id}`;
+  const refresh = () => void qc.invalidateQueries({ queryKey: ["me"] });
+  const look = useMutation({
+    mutationFn: () => api.post<{ models: string[] }>(`${path}/models`, apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+    onSuccess: (r) => {
+      setModels(r.models);
+      if (r.models.length && !r.models.includes(model)) setModel("");
+    },
+  });
+  const save = useMutation({
+    mutationFn: () => api.put(path, { model, ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}) }),
+    onSuccess: () => {
+      refresh();
+      onDone();
+    },
+  });
+  const remove = useMutation({
+    mutationFn: () => api.delete(path),
+    onSuccess: () => {
+      refresh();
+      onDone();
+    },
+  });
+  return (
+    <form
+      className="form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (models) save.mutate();
+        else look.mutate();
+      }}
+    >
+      <Field label={`${p.name} API key`} hint={p.key ? `Saved key ends in ${p.key.hint}. Leave empty to keep it.` : "Stored encrypted and never shown again."}>
+        {(id) => (
+          <input
+            id={id}
+            className="input"
+            type="password"
+            autoComplete="off"
+            value={apiKey}
+            onChange={(e) => {
+              setApiKey(e.target.value);
+              setModels(null);
+            }}
+            required={!p.key}
+          />
+        )}
+      </Field>
+      {models && (
+        <Field label="Model" hint={models.length ? undefined : `${p.name} doesn't list models for this key. Type the model's id as its documentation gives it.`}>
+          {(id) =>
+            models.length ? (
+              <select id={id} className="input" value={model} onChange={(e) => setModel(e.target.value)} required>
+                <option value="">Choose a model</option>
+                {models.map((m) => (
+                  <option key={m}>{m}</option>
+                ))}
+              </select>
+            ) : (
+              <input id={id} className="input" maxLength={100} value={model} onChange={(e) => setModel(e.target.value)} required />
+            )
+          }
+        </Field>
+      )}
+      <ErrorBox error={look.error ?? save.error ?? remove.error} />
+      <div className="form-actions">
+        {p.key && (
+          <Button variant="ghost" className="danger-text" onClick={() => remove.mutate()} busy={remove.isPending}>
+            Remove key
+          </Button>
+        )}
+        <Button onClick={onDone}>Cancel</Button>
+        <Button type="submit" variant="primary" busy={look.isPending || save.isPending}>
+          {models ? "Save" : "Find models"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** The person's own keys for model providers other than Claude, used only for what they ask. */
+function Providers({ providers }: { providers: ProviderSettings[] }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [adding, setAdding] = useState("");
+  const saved = providers.filter((p) => p.key);
+  const open = providers.find((p) => p.id === editing);
+  return (
+    <section className="card card-pad stack">
+      <h2>Other AI providers</h2>
+      <p className="muted">
+        Add your own API key for OpenAI, Gemini, DeepSeek, Qwen, GLM, Kimi, Doubao or MiniMax to summarize documents, find tasks and fill in the
+        new-document form with their models. A key is used only for what you ask and billed to your account there. Pictures and video need a model that can
+        see images.
+      </p>
+      {saved.map((p) => (
+        <div key={p.id} className="form-actions">
+          <span>
+            <strong>{p.name}</strong> <span className="muted">· {p.key!.model} · key ends in {p.key!.hint}</span>
+            {!p.key!.usable && <span className="danger-text"> · can't be read any more: enter it again</span>}
+          </span>
+          <Button size="sm" onClick={() => setEditing(p.id)} disabled={editing === p.id}>
+            Change
+          </Button>
+        </div>
+      ))}
+      {open ? (
+        <ProviderKey key={open.id} provider={open} onDone={() => setEditing(null)} />
+      ) : (
+        <div className="form-actions">
+          <select className="input" aria-label="Provider" value={adding} onChange={(e) => setAdding(e.target.value)}>
+            <option value="">Choose a provider</option>
+            {providers
+              .filter((p) => !p.key)
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+          </select>
+          <Button
+            disabled={!adding}
+            onClick={() => {
+              setEditing(adding);
+              setAdding("");
+            }}
+          >
+            Add key
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Tokens() {
   const qc = useQueryClient();
   const tokens = useTokens();
@@ -532,6 +673,7 @@ export function SettingsPage() {
         {me.via === "session" && <Password />}
         {me.via === "session" && status.data?.sso && <SingleSignOn name={status.data.sso.name} />}
         {me.via === "session" && <Claude settings={me.claude} />}
+        {me.via === "session" && <Providers providers={me.providers} />}
         {me.via === "session" && <Tokens />}
         {me.via === "session" && <ConnectedApps />}
       </div>
