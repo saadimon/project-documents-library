@@ -398,4 +398,24 @@ export const migrations: string[] = [
   );
   CREATE INDEX activity_user ON activity(user_id, started_at);
   `,
+
+  // 13: A project's tasks mirrored as tickets on a task board (BOARD_URL). The link holds the
+  // board account's token, sealed, and which column each status lives in. A task remembers its
+  // ticket and the values both sides last agreed on, so a sync can tell which side changed.
+  `
+  CREATE TABLE board_links (
+    project_id    TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    sealed_token  TEXT NOT NULL,
+    board_project TEXT NOT NULL,           -- the board project's key, such as PDS
+    board         TEXT NOT NULL,           -- the board's name within it
+    columns       TEXT NOT NULL,           -- JSON: the column for todo, doing and done
+    connected_by  TEXT NOT NULL REFERENCES users(id),
+    created_at    TEXT NOT NULL,
+    synced_at     TEXT,
+    last_error    TEXT
+  );
+  ALTER TABLE tasks ADD COLUMN ticket TEXT;        -- the ticket's key, such as PDS-12
+  ALTER TABLE tasks ADD COLUMN ticket_url TEXT;
+  ALTER TABLE tasks ADD COLUMN ticket_synced TEXT; -- JSON: the fields as both sides last agreed
+  `,
 ];

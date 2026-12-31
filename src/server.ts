@@ -6,6 +6,7 @@ import { openDb } from "./db/index.js";
 import { createPreviewApp } from "./preview/app.js";
 import { BlobStore } from "./storage/blobs.js";
 import { failInterruptedActivity } from "./services/activity.js";
+import { startBoardSync } from "./services/board.js";
 import { closeLiveStreams } from "./services/live.js";
 import { embeddingsEnabled, startEmbeddingIndexer } from "./services/embeddings.js";
 import { detectTools, startExtractor } from "./services/extract.js";
@@ -46,12 +47,15 @@ const missing = Object.entries(tools).filter(([, ok]) => !ok).map(([name]) => na
 console.log(`Text extraction: ${missing.length ? `missing ${missing.join(", ")}` : "pdftotext, Tesseract and ffmpeg found"}; transcription ${config.transcription ? `at ${config.transcription.url}` : "off (TRANSCRIBE_URL unset)"}`);
 const stopSummarizer = startSummarizer(ctx);
 console.log(`Summaries: ${config.llm ? `${config.llm.model}${config.llm.visionModel !== config.llm.model ? ` and ${config.llm.visionModel}` : ""} at ${config.llm.url}` : "local model off (LLM_URL unset)"}; people's own Claude keys and MCP always available`);
+const stopBoardSync = startBoardSync(ctx);
+if (config.boardUrl) console.log(`Task board: ${config.boardUrl}`);
 
 function shutdown(signal: string) {
   console.log(`${signal} received, shutting down`);
   stopIndexer();
   stopExtractor();
   stopSummarizer();
+  stopBoardSync();
   closeLiveStreams();
   let open = 2;
   const done = () => {

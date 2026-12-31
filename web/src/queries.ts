@@ -21,6 +21,7 @@ import {
   type ShareLink,
   type SystemReport,
   type TagCount,
+  type BoardSettings,
   type Task,
   type TextResponse,
   type User,
@@ -221,6 +222,14 @@ export function useTasks(project: string, document?: string) {
     queryKey: ["tasks", project, document ?? null],
     queryFn: () => api.get<{ tasks: Task[]; running: string | null }>(`${paths.project(project)}/tasks${qs({ document })}`),
     refetchInterval: (q) => (q.state.data?.running ? 3000 : false),
+  });
+}
+
+/** What the project's tasks can be sent to: the board it is connected to, if any. */
+export function useBoard(project: string) {
+  return useQuery({
+    queryKey: ["board", project],
+    queryFn: () => api.get<BoardSettings>(`${paths.project(project)}/board`),
   });
 }
 

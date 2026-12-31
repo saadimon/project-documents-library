@@ -14,6 +14,7 @@ import { mcpRoutes } from "./mcp/server.js";
 import { oauthApiRoutes, oauthRoutes } from "./http/routes/oauth.js";
 import { commentRoutes } from "./http/routes/comments.js";
 import { taskRoutes } from "./http/routes/tasks.js";
+import { boardRoutes } from "./http/routes/board.js";
 import { shareRoutes } from "./http/routes/shares.js";
 import type { Env } from "./http/env.js";
 import type { Ctx } from "./services/context.js";
@@ -65,6 +66,7 @@ export function createApp(ctx: Ctx) {
   api.route("/projects", shareRoutes(ctx));
   api.route("/projects", commentRoutes(ctx));
   api.route("/projects", taskRoutes(ctx));
+  api.route("/projects", boardRoutes(ctx));
   api.route("/", workspaceRoutes(ctx));
 
   app.route("/api", api);

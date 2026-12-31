@@ -3,7 +3,8 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { api, paths, qs, type EngineChoice, type Engines, type Task, type TaskStatus } from "../api";
 import { pluralize } from "../format";
-import { useTasks } from "../queries";
+import { useBoard, useTasks } from "../queries";
+import { SendToBoardDialog } from "./Board";
 import { ModelMenu } from "./ModelMenu";
 import { Badge, Button, ConfirmDialog, CopyButton, Dialog, Empty, ErrorBox, Field, Spinner } from "./ui";
 
@@ -195,6 +196,20 @@ function TaskItem({ project, task: t, canEdit, latest, onEdit, onDelete }: { pro
           {t.dueDate && <span className={!done && t.dueDate < today() ? "danger-text" : undefined}>Due {shortDate(t.dueDate)}</span>}
           {latest !== undefined && t.version !== latest && <span>From v{t.version}</span>}
           {t.model && <span title="May contain mistakes">Found by {t.model}</span>}
+          {t.ticket && (
+            <span>
+              <Badge tone="ok" title="Changes here and on the board follow each other">
+                Connected
+              </Badge>{" "}
+              {t.ticket.url ? (
+                <a href={t.ticket.url} target="_blank" rel="noreferrer">
+                  {t.ticket.key}
+                </a>
+              ) : (
+                t.ticket.key
+              )}
+            </span>
+          )}
         </div>
         <ErrorBox error={setStatus.error} />
       </div>
@@ -263,6 +278,8 @@ export function Tasks({
   // A project's list is for what is left to do; a document's shows how far it has got.
   const [show, setShow] = useState<Show>(document ? "all" : "open");
   const [exporting, setExporting] = useState(false);
+  const board = useBoard(project).data?.link;
+  const [sending, setSending] = useState(false);
   const [editing, setEditing] = useState<Task | null>(null);
   const [deleting, setDeleting] = useState<Task | null>(null);
   const remove = useMutation({
@@ -317,6 +334,11 @@ export function Tasks({
                   Delete all
                 </Button>
               )}
+              {canEdit && board && (
+                <Button size="sm" onClick={() => setSending(true)} disabled={!shown.length}>
+                  Send to board
+                </Button>
+              )}
               <Button size="sm" onClick={() => setExporting(true)} disabled={!shown.length}>
                 Export
               </Button>
@@ -351,6 +373,7 @@ export function Tasks({
       {document && canEdit && <AddTask project={project} slug={document.slug} />}
 
       <ExportDialog open={exporting} onClose={() => setExporting(false)} project={project} document={document?.slug} show={show} tasks={shown} />
+      {sending && board && <SendToBoardDialog project={project} board={board} tasks={shown.filter((t) => !t.ticket)} onClose={() => setSending(false)} />}
       {editing && <EditTaskDialog project={project} task={editing} onClose={() => setEditing(null)} />}
       <ConfirmDialog
         open={deleting !== null}

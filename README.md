@@ -244,6 +244,17 @@ document's list, or on the project's tab every document's, after asking.
 **Export** takes the tasks shown to another board: a CSV file (Jira, Asana, Notion, ClickUp, monday.com,
 spreadsheets), a Markdown checklist (GitHub, GitLab), or a plain list to paste into Trello.
 
+**Send to board** connects tasks to a [Mozsai Board](https://mozsai-ticketing.vercel.app). Whoever runs the
+server sets `BOARD_URL` to the board's MCP address (`https://<board>/api/mcp`). A project's owner then connects
+the project to one board in the project's **Settings**, with a token from the board's Account page, and says
+which column stands for To do, In progress and Done. Tasks are still made in the library only; on a Tasks tab,
+editors choose which to send. Each one sent becomes a ticket and shows **Connected** with a link to it. From
+then on a change to the title, status, assignee or due date on either side reaches the other: at once from the
+library, within a minute from the board. If both sides change the same field in between, the board's value
+stays. Notes go into the ticket's description with a link back to the document, but aren't read back. Tickets
+made on the board don't become tasks, and deleting on one side leaves the other alone. An assignee is set on
+the ticket only when the name is one of the board project's members.
+
 **From an assistant's chat.** Any assistant that supports custom MCP servers can do all of this through the
 [MCP server](#mcp-server): "make tasks from the kickoff notes", "what's overdue in Website?", or, when it is also
 connected to your task board, "copy the open tasks to Trello". The skill in
@@ -446,6 +457,11 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `DELETE projects/:p/tasks?document` | Editors: delete all of a document's tasks, or without `document` the whole project's; returns `{ deleted }` |
 | `POST projects/:p/documents/:a/tasks` | Editors: add a task `{ title, notes?, assignee?, dueDate? }` |
 | `POST projects/:p/documents/:a/tasks/generate` | Editors: `{ engine: "claude" \| "local", model? }`; finds tasks in the background (202) |
+| `GET projects/:p/board` | Whether the server has a task board, and what the project is connected to (never the token) |
+| `POST projects/:p/board/choices` | Owners: `{ token? }`; the board projects, boards and columns the token can see |
+| `PUT/DELETE projects/:p/board` | Owners: connect `{ token?, project, board, columns: { todo, doing, done } }` / disconnect |
+| `POST projects/:p/board/tasks` | Editors: `{ tasks: [id…] }`; sends those tasks to the board, one ticket each; returns `{ sent, alreadyConnected }` |
+| `POST projects/:p/board/sync` | Editors: sync connected tasks now instead of waiting for the next round |
 | `POST suggestions` · `GET suggestions/:id` | `{ upload \| content, filename?, project, engine, model? }`: start suggesting a title, description and tags for a file, then poll for the result. Only the person who started it can read it |
 | `GET activity` · `DELETE activity/:id` · `POST activity/:id/stop` | Your background work (summaries, drafts being filled in, task runs) and its progress, for the last day; dismiss a finished job, or stop a running one |
 | `GET events` | Server-sent events for live updates: `{"project": slug}` when something you can see in a project changed, `{"activity": true}` when one of your jobs moved |

@@ -44,6 +44,12 @@ export interface Config {
    * Pocket ID, Google…), registered as a confidential client. null: passwords only.
    */
   oidc: { issuer: string; clientId: string; clientSecret: string; name: string } | null;
+  /**
+   * The task board that projects can mirror their tasks to: the address of its MCP endpoint.
+   * Set by whoever runs the server, never by users, so the server only ever calls this one
+   * address with their tokens. null: no board sync.
+   */
+  boardUrl: string | null;
 }
 
 function str(name: string): string | undefined {
@@ -139,6 +145,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       : null,
     llm: llmConfig(),
     oidc: oidcConfig(),
+    boardUrl: str("BOARD_URL") ? url("BOARD_URL", str("BOARD_URL")!) : null,
     webDir: path.resolve(str("WEB_DIR") ?? path.join(here, "web")),
     ...overrides,
     previewPort,

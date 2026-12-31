@@ -252,6 +252,22 @@ export interface Task {
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
+  /** Its ticket on the connected board, once someone sent it there. */
+  ticket: { key: string; url: string | null } | null;
+}
+
+export type BoardColumns = Record<TaskStatus, string>;
+
+export interface BoardSettings {
+  /** Whether this server has a task board set up at all. */
+  available: boolean;
+  link: { project: string; board: string; columns: BoardColumns; syncedAt: string | null; error: string | null } | null;
+}
+
+export interface BoardChoice {
+  key: string;
+  name: string;
+  boards: { name: string; columns: string[]; suggested: BoardColumns }[];
 }
 
 export interface Connection {

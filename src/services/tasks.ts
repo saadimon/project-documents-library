@@ -6,6 +6,7 @@ import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { formatRef, parseRef } from "../lib/names.js";
 import { track } from "./activity.js";
 import { audit } from "./audit.js";
+import { boardTouched } from "./board.js";
 import { engineForRun } from "./claude-keys.js";
 import type { Actor, Ctx } from "./context.js";
 import { loadDocument, type VersionRow } from "./documents.js";
@@ -61,6 +62,9 @@ interface TaskRow {
   created_at: string;
   updated_at: string;
   completed_at: string | null;
+  /** Its ticket on the connected board, once someone sent it there. */
+  ticket: string | null;
+  ticket_url: string | null;
   slug: string;
   document_title: string;
 }
@@ -82,6 +86,8 @@ const publicTask = (project: string, t: TaskRow) => ({
   createdAt: t.created_at,
   updatedAt: t.updated_at,
   completedAt: t.completed_at,
+  /** Its ticket on the connected board; changes travel both ways. null: it lives here only. */
+  ticket: t.ticket ? { key: t.ticket, url: t.ticket_url } : null,
 });
 export type Task = ReturnType<typeof publicTask>;
 
@@ -177,6 +183,8 @@ function append(ctx: Ctx, actor: Actor, projectSlug: string, slug: string, versi
         created_at: ts,
         updated_at: ts,
         completed_at: input.status === "done" ? ts : null,
+        ticket: null,
+        ticket_url: null,
         slug: document.slug,
         document_title: document.title,
       };
@@ -247,6 +255,7 @@ export function updateTask(ctx: Ctx, actor: Actor, projectSlug: string, id: stri
     "UPDATE tasks SET title = ?, notes = ?, assignee = ?, due_date = ?, status = ?, updated_at = ?, completed_at = ? WHERE id = ?",
     next.title, next.notes, next.assignee, next.due_date, next.status, next.updated_at, next.completed_at, id,
   );
+  if (task.ticket) boardTouched(project.id);
   projectChanged(ctx, project.id);
   return publicTask(project.slug, next);
 }

@@ -5,6 +5,7 @@ import { api, ApiError, DOCUMENT_TYPES, paths, type DocumentType, type Project, 
 import { DocumentList, NoMatches } from "../components/DocumentList";
 import { SaveDocumentDialog } from "../components/SaveDocumentDialog";
 import { Badge, Button, ConfirmDialog, Empty, ErrorBox, Field, PageHeader, Spinner, TagChip, Tabs } from "../components/ui";
+import { BoardCard } from "../components/Board";
 import { Tasks } from "../components/Tasks";
 import { pluralize, TYPE_LABELS } from "../format";
 import { invalidateDocuments, useDirectory, useMe, useMembers, useProject, useTasks } from "../queries";
@@ -339,6 +340,8 @@ function SettingsTab({ project }: { project: Project }) {
           </Button>
         </div>
       </form>
+
+      <BoardCard project={project.slug} />
 
       <section className="card card-pad">
         <h2>{project.archived ? "Unarchive" : "Archive"}</h2>
