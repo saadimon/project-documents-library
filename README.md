@@ -245,7 +245,10 @@ from a description of what they show. Generating again only adds what is missing
 wrote yourself stay as they are.
 
 A document's **Tasks** tab lists them, and the project's **Tasks** tab lists every document's together. Editors
-tick them off, set them in progress, edit, delete and add their own; viewers see them. **Delete all** empties the
+tick them off, set them in progress, edit, delete and add their own; viewers see them. A task that isn't being
+worked on can be **deferred**, with the reason why; giving it any other status takes it up again. Each tab opens
+with a **progress report**: how many tasks are done, in progress, to do and deferred, and on the project's tab
+the same for every document. **Delete all** empties the
 document's list, or on the project's tab every document's, after asking.
 
 **Export** takes the tasks shown to another board: a CSV file (Jira, Asana, Notion, ClickUp, monday.com,
@@ -254,12 +257,13 @@ spreadsheets), a Markdown checklist (GitHub, GitLab), or a plain list to paste i
 **Send to board** connects tasks to a [Mozsai Board](https://mozsai-ticketing.vercel.app). Whoever runs the
 server sets `BOARD_URL` to the board's MCP address (`https://<board>/api/mcp`). A project's owner then connects
 the project to one board in the project's **Settings**, with a token from the board's Account page, and says
-which column stands for To do, In progress and Done. Tasks are still made in the library only; on a Tasks tab,
+which column stands for To do, In progress and Done, and which one, if any, holds deferred tickets. Tasks are still made in the library only; on a Tasks tab,
 editors choose which to send. Each one sent becomes a ticket and shows **Connected** with a link to it. A task
 whose title a ticket on the board already has is connected to that ticket, and takes its state. From
 then on a change to the title, status, assignee or due date on either side reaches the other: at once from the
 library, within a minute from the board. If both sides change the same field in between, the board's value
-stays. Notes go into the ticket's description with a link back to the document, but aren't read back. Tickets
+stays. Deferring a connected task moves its ticket to the deferred column and posts the reason on it as a
+comment; a ticket moved there on the board defers the task, without a reason. Notes go into the ticket's description with a link back to the document, but aren't read back. Tickets
 made on the board don't become tasks, and deleting on one side leaves the other alone. An assignee is set on
 the ticket only when the name is one of the board project's members.
 
@@ -461,7 +465,7 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET projects/:p/documents/:a/text?v=N` | Text read from a binary file: `{ state: "done", method, text }`, or `pending`, `failed`, `unavailable`, `none`; `text` for text formats. Also `summary`: its state, and the summary and description when done; and `summaryHistory`: every one written, and which is in use |
 | `POST projects/:p/documents/:a/summary` | Editors: `{ engine: "claude" \| "local" \| a provider id, model?, version? }` (`model`: a Claude model for this run, in place of your default); writes or rewrites the summary in the background (202) |
 | `PUT projects/:p/documents/:a/summary` | Editors: `{ id, version? }`; puts a summary from `summaryHistory` back in use |
-| `GET projects/:p/tasks?document&status` | A project's tasks, or one document's; `status` is `open`, `todo`, `doing` or `done` |
+| `GET projects/:p/tasks?document&status` | A project's tasks, or one document's; `status` is `open`, `todo`, `doing`, `done` or `deferred`; also returns `progress`, the count per status |
 | `GET projects/:p/tasks/export?format=csv\|md` | The same tasks as a file (same filters) |
 | `PATCH/DELETE projects/:p/tasks/:id` | Editors: change `{ title?, notes?, assignee?, dueDate?, status? }` / delete |
 | `DELETE projects/:p/tasks?document` | Editors: delete all of a document's tasks, or without `document` the whole project's; returns `{ deleted }` |
@@ -469,7 +473,7 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `POST projects/:p/documents/:a/tasks/generate` | Editors: `{ engine: "claude" \| "local" \| a provider id, model? }`; finds tasks in the background (202) |
 | `GET projects/:p/board` | Whether the server has a task board, and what the project is connected to (never the token) |
 | `POST projects/:p/board/choices` | Owners: `{ token? }`; the board projects, boards and columns the token can see |
-| `PUT/DELETE projects/:p/board` | Owners: connect `{ token?, project, board, columns: { todo, doing, done } }` / disconnect |
+| `PUT/DELETE projects/:p/board` | Owners: connect `{ token?, project, board, columns: { todo, doing, done, deferred? } }` / disconnect |
 | `POST projects/:p/board/tasks` | Editors: `{ tasks: [id…] }`; sends those tasks to the board, one ticket each; returns `{ sent, alreadyConnected }` |
 | `POST projects/:p/board/sync` | Editors: sync connected tasks now instead of waiting for the next round |
 | `POST suggestions` · `GET suggestions/:id` | `{ upload \| content, filename?, project, engine, model? }`: start suggesting a title, description and tags for a file, then poll for the result. Only the person who started it can read it |

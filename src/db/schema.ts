@@ -432,4 +432,34 @@ export const migrations: string[] = [
     PRIMARY KEY (user_id, provider)
   );
   `,
+
+  // 15: Tasks can be deferred, with the reason they aren't being worked on. SQLite can't change
+  // a CHECK in place, so the table is made again and its rows copied. No table points at tasks.
+  `
+  CREATE TABLE tasks_next (
+    id              TEXT PRIMARY KEY,
+    document_id     TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    version         INTEGER NOT NULL,        -- the version it was taken from
+    position        INTEGER NOT NULL,        -- order within the document
+    title           TEXT NOT NULL,
+    notes           TEXT NOT NULL DEFAULT '',
+    assignee        TEXT NOT NULL DEFAULT '', -- a name as written: documents name people without accounts
+    due_date        TEXT,                    -- YYYY-MM-DD
+    status          TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'doing', 'done', 'deferred')),
+    model           TEXT,                    -- who wrote it, NULL when a person did
+    created_by      TEXT NOT NULL REFERENCES users(id),
+    created_at      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    completed_at    TEXT,
+    ticket          TEXT,                    -- the ticket's key, such as PDS-12
+    ticket_url      TEXT,
+    ticket_synced   TEXT,                    -- JSON: the fields as both sides last agreed
+    deferred_reason TEXT NOT NULL DEFAULT '' -- why a deferred task isn't being worked on
+  );
+  INSERT INTO tasks_next (id, document_id, version, position, title, notes, assignee, due_date, status, model, created_by, created_at, updated_at, completed_at, ticket, ticket_url, ticket_synced)
+    SELECT id, document_id, version, position, title, notes, assignee, due_date, status, model, created_by, created_at, updated_at, completed_at, ticket, ticket_url, ticket_synced FROM tasks;
+  DROP TABLE tasks;
+  ALTER TABLE tasks_next RENAME TO tasks;
+  CREATE INDEX tasks_document ON tasks(document_id, position);
+  `,
 ];

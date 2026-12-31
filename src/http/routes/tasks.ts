@@ -34,7 +34,7 @@ export function taskRoutes(ctx: Ctx) {
   });
 
   app.patch("/:project/tasks/:id", async (c) => {
-    const patch = await body(c, z.object({ ...fields, title: fields.title.optional(), status: z.enum(tasks.TASK_STATUSES).optional() }));
+    const patch = await body(c, z.object({ ...fields, title: fields.title.optional(), status: z.enum(tasks.TASK_STATUSES).optional(), deferredReason: z.string().max(tasks.MAX_REASON_CHARS).optional() }));
     return c.json({ task: tasks.updateTask(ctx, actorOf(c), c.req.param("project"), c.req.param("id"), patch) });
   });
 

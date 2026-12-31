@@ -5,7 +5,7 @@ import { pluralize } from "../format";
 import { useBoard } from "../queries";
 import { Button, ConfirmDialog, Dialog, ErrorBox, Field, Time } from "./ui";
 
-const STATUS_LABELS: Record<TaskStatus, string> = { todo: "To do", doing: "In progress", done: "Done" };
+const STATUS_LABELS: Record<TaskStatus, string> = { todo: "To do", doing: "In progress", done: "Done", deferred: "Deferred" };
 const STATUSES = Object.keys(STATUS_LABELS) as TaskStatus[];
 
 /** Project settings: which board this project's tasks can be sent to. */
@@ -72,6 +72,7 @@ export function BoardCard({ project }: { project: string }) {
           </p>
           <p className="muted small">
             To do → {link.columns.todo} · In progress → {link.columns.doing} · Done → {link.columns.done}
+            {link.columns.deferred ? ` · Deferred → ${link.columns.deferred}` : " · no column for Deferred"}
             {link.syncedAt && (
               <>
                 {" "}
@@ -135,10 +136,14 @@ export function BoardCard({ project }: { project: string }) {
                 )}
               </Field>
               {STATUSES.map((s) => (
-                <Field key={s} label={`Column for "${STATUS_LABELS[s]}"`}>
+                <Field
+                  key={s}
+                  label={`Column for "${STATUS_LABELS[s]}"`}
+                  hint={s === "deferred" ? "Where tickets wait that aren't being worked on. The reason given for deferring a task is posted on its ticket." : undefined}
+                >
                   {(id) => (
-                    <select id={id} className="input" value={pick.columns[s]} onChange={(e) => setPick({ ...pick, columns: { ...pick.columns, [s]: e.target.value } })} required>
-                      <option value="">Choose a column</option>
+                    <select id={id} className="input" value={pick.columns[s]} onChange={(e) => setPick({ ...pick, columns: { ...pick.columns, [s]: e.target.value } })} required={s !== "deferred"}>
+                      <option value="">{s === "deferred" ? "None" : "Choose a column"}</option>
                       {columns.map((c) => (
                         <option key={c}>{c}</option>
                       ))}

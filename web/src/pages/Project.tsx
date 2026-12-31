@@ -406,7 +406,7 @@ export function ProjectPage() {
   const canEdit = writable && (p.access === "owner" || p.access === "editor");
   const isOwner = writable && p.access === "owner";
 
-  const openTasks = tasks.data?.tasks.filter((t) => t.status !== "done").length;
+  const openTasks = tasks.data?.tasks.filter((t) => t.status === "todo" || t.status === "doing").length;
   const setTab = (t: Tab) => setParams(t === "documents" ? {} : { tab: t });
 
   return (

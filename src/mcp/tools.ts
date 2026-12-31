@@ -278,20 +278,24 @@ export const tools: Tool[] = [
     name: "list_tasks",
     title: "List tasks",
     description:
-      "List the tasks of a project, or of one document. Use it to report on what is open, or to copy tasks to another task board you are connected to (Trello, Jira, Linear, Asana…): each task has a title, notes, assignee, due date, status and a link to its document.",
+      "List the tasks of a project, or of one document, with a progress count of how many are to do, in progress, done and deferred. Use it to report on what is open, or to copy tasks to another task board you are connected to (Trello, Jira, Linear, Asana…): each task has a title, notes, assignee, due date, status and a link to its document.",
     input: z.object({
       project: z.string().describe("Project slug, from list_projects"),
       document: z.string().optional().describe("Only this document (its slug, the part of its reference after the slash)"),
       status: z.enum(["open", ...tasks.TASK_STATUSES]).optional().describe('"open" is todo and doing. All when omitted.'),
     }),
     annotations: reads,
-    run: (ctx, actor, a) => ({
-      tasks: tasks.listTasks(ctx, actor, a.project, a).tasks.map(({ document, ...t }) => ({
-        ...t,
-        document: document.ref,
-        url: `${appUrl(ctx, a.project, document.slug)}?tab=tasks`,
-      })),
-    }),
+    run: (ctx, actor, a) => {
+      const list = tasks.listTasks(ctx, actor, a.project, a);
+      return {
+        progress: list.progress,
+        tasks: list.tasks.map(({ document, ...t }) => ({
+          ...t,
+          document: document.ref,
+          url: `${appUrl(ctx, a.project, document.slug)}?tab=tasks`,
+        })),
+      };
+    },
   }),
 
   tool({
@@ -307,7 +311,7 @@ export const tools: Tool[] = [
             title: z.string().min(1).max(tasks.MAX_TITLE_CHARS).describe("What to do, starting with a verb"),
             notes: z.string().max(tasks.MAX_NOTES_CHARS).optional().describe("Context from the document"),
             assignee: z.string().max(tasks.MAX_ASSIGNEE_CHARS).optional().describe("Who is to do it: the person or team the document names, or who it clearly points to. Leave out when it doesn't show who"),
-            status: z.enum(tasks.TASK_STATUSES).optional().describe("done if the document says it was completed, doing if it says work is under way; todo otherwise and when omitted"),
+            status: z.enum(["todo", "doing", "done"]).optional().describe("done if the document says it was completed, doing if it says work is under way; todo otherwise and when omitted"),
             due_date: z.string().optional().describe("YYYY-MM-DD, only if the document gives a date"),
           }),
         )
@@ -326,19 +330,20 @@ export const tools: Tool[] = [
   tool({
     name: "update_task",
     title: "Update a task",
-    description: "Change a task's status (todo, doing, done), title, notes, assignee or due date. Needs edit access.",
+    description: "Change a task's status (todo, doing, done, or deferred with the reason it isn't being worked on), title, notes, assignee or due date. Needs edit access.",
     input: z.object({
       project: z.string().describe("Project slug"),
       id: z.string().describe("Task id, from list_tasks"),
       status: z.enum(tasks.TASK_STATUSES).optional(),
+      deferred_reason: z.string().max(tasks.MAX_REASON_CHARS).optional().describe("With status deferred: why the task isn't being worked on"),
       title: z.string().min(1).max(tasks.MAX_TITLE_CHARS).optional(),
       notes: z.string().max(tasks.MAX_NOTES_CHARS).optional(),
       assignee: z.string().max(tasks.MAX_ASSIGNEE_CHARS).optional(),
       due_date: z.string().nullable().optional().describe("YYYY-MM-DD, or null to clear it"),
     }),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    run: (ctx, actor, { project, id, due_date, ...patch }) => {
-      const t = tasks.updateTask(ctx, actor, project, id, { ...patch, dueDate: due_date });
+    run: (ctx, actor, { project, id, due_date, deferred_reason, ...patch }) => {
+      const t = tasks.updateTask(ctx, actor, project, id, { ...patch, dueDate: due_date, deferredReason: deferred_reason });
       return { id: t.id, title: t.title, status: t.status, document: t.document.ref };
     },
   }),

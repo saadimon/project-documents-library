@@ -12,6 +12,7 @@ interface Ticket {
   due: string | null;
   description: string;
   url: string;
+  comments?: string[];
 }
 const tickets: Ticket[] = [];
 const calls: string[] = [];
@@ -21,7 +22,7 @@ let env: ReturnType<typeof makeApp>;
 function tool(name: string, a: Record<string, string>): unknown {
   calls.push(name);
   const find = () => tickets.find((t) => t.key === a.ticket)!;
-  if (name === "list_projects") return [{ key: "BRD", name: "Board", boards: [{ name: "Main", columns: ["Triage", "To do", "In progress", "Done"] }], members: ["Mira Khan"] }];
+  if (name === "list_projects") return [{ key: "BRD", name: "Board", boards: [{ name: "Main", columns: ["Triage", "To do", "In progress", "Done", "Deferred"] }], members: ["Mira Khan"] }];
   if (name === "list_tickets") return { tickets };
   if (name === "create_ticket") {
     const key = `BRD-${tickets.length + 1}`;
@@ -35,6 +36,7 @@ function tool(name: string, a: Record<string, string>): unknown {
     if (a.due) t.due = a.due === "none" ? null : a.due;
     return t;
   }
+  if (name === "add_comment") return void (find().comments ??= []).push(a.text!) ?? {};
   if (name === "move_ticket") return Object.assign(find(), { column: a.column });
   throw new Error(name);
 }
@@ -69,7 +71,7 @@ it("only chosen tasks go to the board, by people allowed to; connected tasks the
   const pond = await add("Dig the pond");
 
   // A token the board refuses connects nothing; the saved one is never sent back.
-  const link = { project: "BRD", board: "Main", columns: { todo: "To do", doing: "In progress", done: "Done" } };
+  const link = { project: "BRD", board: "Main", columns: { todo: "To do", doing: "In progress", done: "Done", deferred: "Deferred" } };
   expect((await admin.put("/api/projects/garden/board", { ...link, token: "wrong" })).status).toBe(400);
   expect((await admin.put("/api/projects/garden/board", { ...link, token: "board-token", columns: { ...link.columns, doing: "To do" } })).status).toBe(400);
   expect((await member.put("/api/projects/garden/board", { ...link, token: "board-token" })).status).toBe(403);
@@ -115,4 +117,13 @@ it("only chosen tasks go to the board, by people allowed to; connected tasks the
   expect(tickets).toHaveLength(2);
   await admin.post("/api/projects/garden/board/sync");
   expect((await list()).find((t) => t.id === pond)).toMatchObject({ status: "done", ticket: { key: "BRD-2" } });
+
+  // Deferring here moves the ticket and says why on it, once; taking it up on the board drops the reason here.
+  await admin.patch(`/api/projects/garden/tasks/${pond}`, { status: "deferred", deferredReason: "Ground is frozen" });
+  await admin.post("/api/projects/garden/board/sync");
+  await admin.post("/api/projects/garden/board/sync");
+  expect(tickets[1]).toMatchObject({ column: "Deferred", comments: ["Deferred: Ground is frozen"] });
+  tickets[1]!.column = "To do";
+  await admin.post("/api/projects/garden/board/sync");
+  expect((await list()).find((t) => t.id === pond)).toMatchObject({ status: "todo", deferredReason: "" });
 });

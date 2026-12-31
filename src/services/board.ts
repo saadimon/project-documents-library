@@ -15,7 +15,8 @@ import type { TaskStatus } from "./tasks.js";
  * to through its MCP endpoint). An owner connects the project to one board with their board
  * token. Tasks are made here only; editors choose which to send to the board. A task that was
  * sent is connected to its ticket, and from then on a change to the title, status, assignee or
- * due date on either side is carried to the other.
+ * due date on either side is carried to the other. A board may have a column for deferred
+ * tickets; the reason a task was deferred here is posted on its ticket as a comment.
  *
  * Each task keeps the values both sides last agreed on. At a sync, a field the board changed
  * since then is taken from the board; otherwise a field the task changed is sent to it. So when
@@ -30,8 +31,9 @@ import type { TaskStatus } from "./tasks.js";
 const POLL_MS = 60_000;
 /** The board takes titles under 200 characters. */
 const boardTitle = (title: string) => title.slice(0, 199);
-const STATUSES = ["todo", "doing", "done"] as const;
+const STATUSES = ["todo", "doing", "done", "deferred"] as const;
 
+/** The column each status lives in. "deferred" is "" or missing when the board has no such column. */
 type Columns = Record<TaskStatus, string>;
 
 /** A failure the board caused or reported: shown to people as it is, never a server error. */
@@ -167,7 +169,7 @@ export function boardSettings(ctx: Ctx, actor: Actor, slug: string) {
 function guessColumns(columns: string[]): Columns {
   const find = (re: RegExp) => columns.find((c) => re.test(c));
   const todo = find(/^to.?do$/i) ?? find(/backlog|open/i) ?? columns[0] ?? "";
-  return { todo, doing: find(/progress|doing/i) ?? "", done: find(/^(done|complete|closed)/i) ?? "" };
+  return { todo, doing: find(/progress|doing/i) ?? "", done: find(/^(done|complete|closed)/i) ?? "", deferred: find(/defer|on.?hold|later|postpon/i) ?? "" };
 }
 
 /** The saved token when none is typed in, so the columns can be changed without it. */
@@ -197,7 +199,7 @@ export async function connectBoard(
   const projects = await withBoard(ctx, token, async (call) => shaped(z.array(BoardProject), await call("list_projects")));
   const board = projects.find((p) => p.key === input.project)?.boards.find((b) => b.name === input.board);
   if (!board) throw badRequest(`This token can't see the board "${input.board}" in ${input.project}`);
-  const chosen = STATUSES.map((s) => input.columns[s]);
+  const chosen = STATUSES.map((s) => input.columns[s]).filter((c, i) => c || STATUSES[i] !== "deferred"); // deferred may have none
   if (chosen.some((c) => !board.columns.includes(c))) throw badRequest(`Choose columns of the board "${input.board}"`);
   // Two statuses in one column couldn't be told apart when reading the board back.
   if (new Set(chosen).size !== chosen.length) throw badRequest("Choose a different column for each status");
@@ -257,6 +259,8 @@ interface Synced {
   assignee: string;
   due: string | null;
   notes: string;
+  /** The deferral reason last posted on the ticket. */
+  reason?: string;
 }
 
 interface MirrorRow {
@@ -266,6 +270,7 @@ interface MirrorRow {
   assignee: string;
   due_date: string | null;
   status: TaskStatus;
+  deferred_reason: string;
   ticket: string | null;
   ticket_synced: string | null;
   slug: string;
@@ -333,7 +338,7 @@ async function openLinked(ctx: Ctx, url: string, link: LinkRow): Promise<Board> 
   };
 }
 
-const MIRROR_SQL = `SELECT t.id, t.title, t.notes, t.assignee, t.due_date, t.status, t.ticket, t.ticket_synced, d.slug, d.title AS document_title
+const MIRROR_SQL = `SELECT t.id, t.title, t.notes, t.assignee, t.due_date, t.status, t.deferred_reason, t.ticket, t.ticket_synced, d.slug, d.title AS document_title
   FROM tasks t JOIN documents d ON d.id = t.document_id`;
 
 /** The board member a task's assignee is, or "": a ticket can't be assigned to anyone else. */
@@ -375,6 +380,8 @@ export async function sendToBoard(ctx: Ctx, actor: Actor, slug: string, ids: str
     const unclaimed = fresh.length ? await unclaimedTickets(ctx, board!) : new Map<string, z.infer<typeof Ticket>>();
     for (const t of fresh) {
       const member = memberFor(board!, t);
+      // A status the board has no column for starts in To do and stays there until it has one.
+      const column = board!.columns[t.status] ? t.status : "todo";
       const existing = unclaimed.get(titleKey(t.title));
       if (existing) unclaimed.delete(titleKey(t.title));
       const made =
@@ -384,7 +391,7 @@ export async function sendToBoard(ctx: Ctx, actor: Actor, slug: string, ids: str
           await board!.call("create_ticket", {
             project: link.board_project,
             board: link.board,
-            column: board!.columns[t.status],
+            column: board!.columns[column],
             type: "task",
             title: boardTitle(t.title),
             description: descriptionFor(board!, t),
@@ -395,7 +402,7 @@ export async function sendToBoard(ctx: Ctx, actor: Actor, slug: string, ids: str
       if (existing) matched++;
       // For a ticket that was already there, the task's own values are the starting point, so
       // whatever differs on the board counts as the board's change and comes here at the next sync.
-      const synced: Synced = { title: existing?.title ?? boardTitle(t.title), status: t.status, assignee: member, due: t.due_date, notes: t.notes };
+      const synced: Synced = { title: existing?.title ?? boardTitle(t.title), status: existing ? t.status : column, assignee: member, due: t.due_date, notes: t.notes };
       run(
         ctx.db,
         "UPDATE tasks SET ticket = ?, ticket_url = ?, ticket_synced = ? WHERE id = ?",
@@ -508,13 +515,20 @@ async function mirrorTask(ctx: Ctx, board: Board, tickets: Map<string, z.infer<t
   // A column that stands for no status (Triage, In review) says nothing about where the task stands.
   const there = STATUSES.find((s) => columns[s] === ticket.column);
   if (there && there !== base.status) {
-    sets.push("status = ?", there === "done" ? "completed_at = COALESCE(completed_at, ?)" : "completed_at = ?");
+    // Why it was deferred, or taken up again, is on the board: the reason kept here no longer holds.
+    sets.push("status = ?", there === "done" ? "completed_at = COALESCE(completed_at, ?)" : "completed_at = ?", "deferred_reason = ''");
     values.push(there, there === "done" ? now() : null);
     next.status = there;
-  } else if (t.status !== base.status) {
+    next.reason = "";
+  } else if (t.status !== base.status && columns[t.status]) {
     moveTo = columns[t.status];
     next.status = t.status;
   }
+  // The ticket says why it sits in the deferred column: the reason given here is posted on it, once.
+  const pulled = !!there && there !== base.status;
+  const reason = !pulled && t.status === "deferred" ? t.deferred_reason : "";
+  const explain = reason && reason !== (base.reason ?? "") ? reason : null;
+  if (!pulled) next.reason = reason;
 
   const assignee = ticket.assignee ?? "";
   if (assignee !== base.assignee) {
@@ -551,6 +565,7 @@ async function mirrorTask(ctx: Ctx, board: Board, tickets: Map<string, z.infer<t
   }
   if (Object.keys(push).length) await call("update_ticket", { ticket: t.ticket, ...push });
   if (moveTo) await call("move_ticket", { ticket: t.ticket, column: moveTo });
+  if (explain) await call("add_comment", { ticket: t.ticket, text: `Deferred: ${explain}` });
   if (JSON.stringify(next) !== t.ticket_synced) save(next);
   return sets.length > 0;
 }

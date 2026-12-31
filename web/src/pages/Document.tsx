@@ -416,7 +416,7 @@ export function DocumentPage() {
       return next;
     });
 
-  const openTasks = tasks.data?.tasks.filter((t) => t.status !== "done").length;
+  const openTasks = tasks.data?.tasks.filter((t) => t.status === "todo" || t.status === "doing").length;
   const diffFrom = Number(params.get("from")) || Math.max(1, selected - 1);
   const diffTo = Number(params.get("to")) || selected;
 

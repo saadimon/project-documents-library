@@ -27,8 +27,10 @@ import { fileInfo, sections } from "./summaries.js";
  * are, and one already on the list isn't added twice.
  */
 
-export type TaskStatus = "todo" | "doing" | "done";
-export const TASK_STATUSES = ["todo", "doing", "done"] as const;
+/** "deferred": put off for now, with the reason why; any other status takes it up again. */
+export type TaskStatus = "todo" | "doing" | "done" | "deferred";
+export const TASK_STATUSES = ["todo", "doing", "done", "deferred"] as const;
+export const MAX_REASON_CHARS = 1_000;
 
 export const MAX_TITLE_CHARS = 300;
 export const MAX_NOTES_CHARS = 5_000;
@@ -62,6 +64,7 @@ interface TaskRow {
   created_at: string;
   updated_at: string;
   completed_at: string | null;
+  deferred_reason: string;
   /** Its ticket on the connected board, once someone sent it there. */
   ticket: string | null;
   ticket_url: string | null;
@@ -81,6 +84,8 @@ const publicTask = (project: string, t: TaskRow) => ({
   assignee: t.assignee,
   dueDate: t.due_date,
   status: t.status,
+  /** Why it isn't being worked on; "" unless deferred, and when nobody said. */
+  deferredReason: t.deferred_reason,
   /** Which model wrote it; null when a person did. */
   model: t.model,
   createdAt: t.created_at,
@@ -107,18 +112,19 @@ export function listTasks(ctx: Ctx, actor: Actor, projectSlug: string, f: TaskFi
     ctx.db,
     `SELECT t.*, d.slug, d.title AS document_title FROM tasks t JOIN documents d ON d.id = t.document_id
      WHERE d.project_id = ? AND (d.id = ? OR (? IS NULL AND d.deleted_at IS NULL)) AND ${draftVisibleSql("d")}
-       AND (? IS NULL OR t.status = ? OR (? = 'open' AND t.status <> 'done'))
      ORDER BY d.title COLLATE NOCASE, d.id, t.position`,
     project.id,
     document?.id ?? null,
     document?.id ?? null,
     ...draftParams(actor),
-    f.status ?? null,
-    f.status ?? null,
-    f.status ?? null,
   );
+  const progress = { todo: 0, doing: 0, done: 0, deferred: 0 };
+  for (const r of rows) progress[r.status]++;
+  const wanted = (s: TaskStatus) => !f.status || s === f.status || (f.status === "open" && (s === "todo" || s === "doing"));
   return {
-    tasks: rows.map((r) => publicTask(project.slug, r)),
+    tasks: rows.filter((r) => wanted(r.status)).map((r) => publicTask(project.slug, r)),
+    /** How far the document's or project's tasks have got: how many stand where, whatever the status asked for. */
+    progress: { ...progress, total: rows.length },
     /** Who is finding this document's tasks right now. */
     running: document ? (running.get(document.id) ?? null) : null,
   };
@@ -183,6 +189,7 @@ function append(ctx: Ctx, actor: Actor, projectSlug: string, slug: string, versi
         created_at: ts,
         updated_at: ts,
         completed_at: input.status === "done" ? ts : null,
+        deferred_reason: "",
         ticket: null,
         ticket_url: null,
         slug: document.slug,
@@ -236,7 +243,13 @@ function loadTask(ctx: Ctx, actor: Actor, projectSlug: string, id: string) {
   return { project, task };
 }
 
-export function updateTask(ctx: Ctx, actor: Actor, projectSlug: string, id: string, patch: Partial<TaskInput> & { status?: TaskStatus | undefined }): Task {
+export function updateTask(
+  ctx: Ctx,
+  actor: Actor,
+  projectSlug: string,
+  id: string,
+  patch: Partial<TaskInput> & { status?: TaskStatus | undefined; deferredReason?: string | undefined },
+): Task {
   const { project, task } = loadTask(ctx, actor, projectSlug, id);
   const status = patch.status ?? task.status;
   const ts = now();
@@ -249,11 +262,13 @@ export function updateTask(ctx: Ctx, actor: Actor, projectSlug: string, id: stri
     status,
     updated_at: ts,
     completed_at: status === "done" ? (task.completed_at ?? ts) : null,
+    // The reason belongs to the deferral: taking the task up again drops it.
+    deferred_reason: status !== "deferred" ? "" : patch.deferredReason === undefined ? task.deferred_reason : patch.deferredReason.trim().slice(0, MAX_REASON_CHARS),
   };
   run(
     ctx.db,
-    "UPDATE tasks SET title = ?, notes = ?, assignee = ?, due_date = ?, status = ?, updated_at = ?, completed_at = ? WHERE id = ?",
-    next.title, next.notes, next.assignee, next.due_date, next.status, next.updated_at, next.completed_at, id,
+    "UPDATE tasks SET title = ?, notes = ?, assignee = ?, due_date = ?, status = ?, updated_at = ?, completed_at = ?, deferred_reason = ? WHERE id = ?",
+    next.title, next.notes, next.assignee, next.due_date, next.status, next.updated_at, next.completed_at, next.deferred_reason, id,
   );
   if (task.ticket) boardTouched(project.id);
   projectChanged(ctx, project.id);
@@ -450,7 +465,7 @@ async function findTasks(ctx: Ctx, engine: Engine, q: { about: string; people: s
 
 // ------------------------------------------------------------------------ export
 
-const STATUS_LABELS: Record<TaskStatus, string> = { todo: "To do", doing: "In progress", done: "Done" };
+const STATUS_LABELS: Record<TaskStatus, string> = { todo: "To do", doing: "In progress", done: "Done", deferred: "Deferred" };
 
 /**
  * A quoted CSV cell. Titles come from untrusted documents, and spreadsheets run cells that
@@ -477,7 +492,7 @@ export function exportTasks(ctx: Ctx, actor: Actor, projectSlug: string, f: Task
   const body = [...byDocument.values()]
     .map((list) => {
       const items = list.map((t) => {
-        const extra = [t.assignee && md(t.assignee), t.dueDate && `due ${t.dueDate}`, t.status === "doing" && "in progress"].filter(Boolean).join(", ");
+        const extra = [t.assignee && md(t.assignee), t.dueDate && `due ${t.dueDate}`, t.status === "doing" && "in progress", t.status === "deferred" && `deferred${t.deferredReason ? `: ${md(t.deferredReason)}` : ""}`].filter(Boolean).join(", ");
         return `- [${t.status === "done" ? "x" : " "}] ${md(t.title)}${extra ? ` (${extra})` : ""}${t.notes ? `\n  ${md(t.notes)}` : ""}`;
       });
       return `## [${md(list[0]!.document.title)}](${link(list[0]!)})\n\n${items.join("\n")}\n`;

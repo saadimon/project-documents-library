@@ -23,7 +23,7 @@ export function boardRoutes(ctx: Ctx) {
   app.put("/:project/board", async (c) => {
     const input = await body(
       c,
-      z.object({ token, project: z.string().min(1).max(50), board: z.string().min(1).max(100), columns: z.object({ todo: column, doing: column, done: column }) }),
+      z.object({ token, project: z.string().min(1).max(50), board: z.string().min(1).max(100), columns: z.object({ todo: column, doing: column, done: column, deferred: z.string().max(100).default("") }) }),
     );
     return c.json(await board.connectBoard(ctx, actorOf(c), c.req.param("project"), input));
   });

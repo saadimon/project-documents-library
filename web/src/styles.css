@@ -1772,6 +1772,86 @@ a.btn {
 .input-masked:not(:placeholder-shown) {
   -webkit-text-security: disc;
 }
+/* Progress report: one bar split by status, each count also written out. */
+.task-report {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.task-report-compact {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  padding: 0;
+  margin: 0 0 8px;
+  background: none;
+  border: 0;
+}
+.task-report-compact .task-bar {
+  flex: 0 0 120px;
+  height: 6px;
+}
+.task-report-head {
+  margin: 0;
+}
+.task-bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+}
+.task-bar-part {
+  min-width: 4px;
+  border-radius: 3px;
+}
+.task-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.task-legend strong {
+  color: var(--text);
+}
+.task-key {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border-radius: 2px;
+}
+.task-part-done {
+  background: var(--ok);
+}
+.task-part-doing {
+  background: var(--info);
+}
+.task-part-todo {
+  background: var(--border-strong);
+}
+@media (prefers-color-scheme: dark) {
+  /* --info sits too close to --ok on a dark surface to tell the two segments apart. */
+  .task-part-doing {
+    background: #5b9fd8;
+  }
+}
+/* Hatched as well as coloured, so it reads as set aside without relying on the hue. */
+.task-part-deferred {
+  background: repeating-linear-gradient(135deg, var(--warn) 0 3px, color-mix(in srgb, var(--warn) 45%, var(--surface)) 3px 6px);
+}
+.task-reason {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-2);
+  white-space: pre-wrap;
+}
 .task-toolbar {
   display: flex;
   justify-content: space-between;

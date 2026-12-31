@@ -247,7 +247,10 @@ export interface DocumentComment {
   canDelete: boolean;
 }
 
-export type TaskStatus = "todo" | "doing" | "done";
+export type TaskStatus = "todo" | "doing" | "done" | "deferred";
+
+/** How many tasks stand where. */
+export type TaskProgress = Record<TaskStatus, number> & { total: number };
 
 export interface Task {
   id: string;
@@ -259,6 +262,8 @@ export interface Task {
   assignee: string;
   dueDate: string | null;
   status: TaskStatus;
+  /** Why it isn't being worked on; "" unless deferred, and when nobody said. */
+  deferredReason: string;
   /** Which model wrote it; null when a person did. */
   model: string | null;
   createdAt: string;
@@ -268,6 +273,7 @@ export interface Task {
   ticket: { key: string; url: string | null } | null;
 }
 
+/** The board column for each status; "deferred" is "" or missing when the board has none for it. */
 export type BoardColumns = Record<TaskStatus, string>;
 
 export interface BoardSettings {

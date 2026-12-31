@@ -1,15 +1,106 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
-import { api, paths, qs, type EngineChoice, type Engines, type Task, type TaskStatus } from "../api";
+import { api, paths, qs, type EngineChoice, type Engines, type Task, type TaskProgress, type TaskStatus } from "../api";
 import { pluralize } from "../format";
 import { useBoard, useTasks } from "../queries";
 import { SendToBoardDialog } from "./Board";
 import { ModelMenu } from "./ModelMenu";
 import { Badge, Button, ConfirmDialog, CopyButton, Dialog, Empty, ErrorBox, Field, Spinner } from "./ui";
 
-type Show = "open" | "done" | "all";
-const STATUS_LABELS: Record<TaskStatus, string> = { todo: "To do", doing: "In progress", done: "Done" };
+type Show = "open" | "done" | "deferred" | "all";
+const STATUS_LABELS: Record<TaskStatus, string> = { todo: "To do", doing: "In progress", done: "Done", deferred: "Deferred" };
+const isOpen = (t: Task) => t.status === "todo" || t.status === "doing";
+
+/** The order a report reads in: what is finished first, then what is moving, waiting and set aside. */
+const REPORT_ORDER: TaskStatus[] = ["done", "doing", "todo", "deferred"];
+
+function countTasks(tasks: Task[]): TaskProgress {
+  const p: TaskProgress = { todo: 0, doing: 0, done: 0, deferred: 0, total: tasks.length };
+  for (const t of tasks) p[t.status]++;
+  return p;
+}
+
+/**
+ * How far a list of tasks has got: one bar split by status, with each count written out beside
+ * its colour so nothing is told by colour alone. Deferred tasks count towards the total: they
+ * are still owed, only not now.
+ */
+function ProgressReport({ progress: p, compact }: { progress: TaskProgress; compact?: boolean }) {
+  if (!p.total) return null;
+  const summary = REPORT_ORDER.map((s) => `${p[s]} ${STATUS_LABELS[s].toLowerCase()}`).join(", ");
+  return (
+    <div className={compact ? "task-report task-report-compact" : "task-report"}>
+      {!compact && (
+        <p className="task-report-head">
+          <strong>{Math.round((p.done / p.total) * 100)}% done</strong>
+          <span className="muted">
+            {" "}
+            · {p.done} of {pluralize(p.total, "task")}
+          </span>
+        </p>
+      )}
+      <div className="task-bar" role="img" aria-label={`Of ${pluralize(p.total, "task")}: ${summary}`}>
+        {REPORT_ORDER.filter((s) => p[s]).map((s) => (
+          <span key={s} className={`task-bar-part task-part-${s}`} style={{ flexGrow: p[s] }} title={`${STATUS_LABELS[s]}: ${p[s]}`} />
+        ))}
+      </div>
+      <ul className="task-legend">
+        {REPORT_ORDER.map((s) => (
+          <li key={s}>
+            <span className={`task-key task-part-${s}`} aria-hidden />
+            {STATUS_LABELS[s]} <strong>{p[s]}</strong>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Asks why a task is being deferred, so whoever reads the list or the board knows. */
+function DeferDialog({ project, task, onClose }: { project: string; task: Task; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [reason, setReason] = useState(task.deferredReason);
+  const defer = useMutation({
+    mutationFn: () => api.patch(`${paths.project(project)}/tasks/${task.id}`, { status: "deferred", deferredReason: reason }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["tasks", project] });
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={task.status === "deferred" ? "Why it is deferred" : "Defer task"}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" form="defer-task" busy={defer.isPending}>
+            {task.status === "deferred" ? "Save" : "Defer"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        id="defer-task"
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          defer.mutate();
+        }}
+      >
+        <p>
+          <strong>{task.title}</strong>
+        </p>
+        <Field label="Why isn't it being worked on?" hint={task.ticket ? `Shown with the task, and posted on ${task.ticket.key} on the board.` : "Shown with the task. Give it another status to take it up again."}>
+          {(id) => <textarea id={id} className="input" rows={3} maxLength={1000} value={reason} onChange={(e) => setReason(e.target.value)} required autoFocus />}
+        </Field>
+        <ErrorBox error={defer.error} />
+      </form>
+    </Dialog>
+  );
+}
 
 const today = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD, in local time
 const shortDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { dateStyle: "medium" });
@@ -177,7 +268,23 @@ function EditTaskDialog({ project, task, onClose }: { project: string; task: Tas
   );
 }
 
-function TaskItem({ project, task: t, canEdit, latest, onEdit, onDelete }: { project: string; task: Task; canEdit: boolean; latest?: number; onEdit: () => void; onDelete: () => void }) {
+function TaskItem({
+  project,
+  task: t,
+  canEdit,
+  latest,
+  onEdit,
+  onDefer,
+  onDelete,
+}: {
+  project: string;
+  task: Task;
+  canEdit: boolean;
+  latest?: number;
+  onEdit: () => void;
+  onDefer: () => void;
+  onDelete: () => void;
+}) {
   const qc = useQueryClient();
   const setStatus = useMutation({
     mutationFn: (status: TaskStatus) => api.patch(`${paths.project(project)}/tasks/${t.id}`, { status }),
@@ -200,6 +307,7 @@ function TaskItem({ project, task: t, canEdit, latest, onEdit, onDelete }: { pro
         {t.notes && <p className="task-notes">{t.notes}</p>}
         <div className="task-meta">
           {!canEdit && status === "doing" && <Badge tone="info">In progress</Badge>}
+          {status === "deferred" && <Badge tone="warn">Deferred</Badge>}
           {t.assignee && <span>{t.assignee}</span>}
           {t.dueDate && <span className={!done && t.dueDate < today() ? "danger-text" : undefined}>Due {shortDate(t.dueDate)}</span>}
           {latest !== undefined && t.version !== latest && <span>From v{t.version}</span>}
@@ -219,11 +327,21 @@ function TaskItem({ project, task: t, canEdit, latest, onEdit, onDelete }: { pro
             </span>
           )}
         </div>
+        {status === "deferred" && (
+          <p className="task-reason">
+            {t.deferredReason || (t.ticket ? `No reason given here. ${t.ticket.key} on the board may say why.` : "No reason given.")}{" "}
+            {canEdit && (
+              <button type="button" className="link-btn" onClick={onDefer}>
+                {t.deferredReason ? "Change" : "Add a reason"}
+              </button>
+            )}
+          </p>
+        )}
         <ErrorBox error={setStatus.error} />
       </div>
       {canEdit && (
         <div className="task-actions">
-          <select className="input input-sm" aria-label={`Status of ${t.title}`} value={status} disabled={setStatus.isPending} onChange={(e) => setStatus.mutate(e.target.value as TaskStatus)}>
+          <select className="input input-sm" aria-label={`Status of ${t.title}`} value={status} disabled={setStatus.isPending} onChange={(e) => (e.target.value === "deferred" ? onDefer() : setStatus.mutate(e.target.value as TaskStatus))}>
             {(Object.keys(STATUS_LABELS) as TaskStatus[]).map((s) => (
               <option key={s} value={s}>
                 {STATUS_LABELS[s]}
@@ -289,6 +407,7 @@ export function Tasks({
   const board = useBoard(project).data?.link;
   const [sending, setSending] = useState(false);
   const [editing, setEditing] = useState<Task | null>(null);
+  const [deferring, setDeferring] = useState<Task | null>(null);
   const [deleting, setDeleting] = useState<Task | null>(null);
   const remove = useMutation({
     mutationFn: (id: string) => api.delete(`${paths.project(project)}/tasks/${id}`),
@@ -309,8 +428,12 @@ export function Tasks({
   if (query.isPending) return <Spinner label="Loading tasks" />;
   if (query.isError) return <ErrorBox error={query.error} />;
   const { tasks: all, running } = query.data;
-  const open = all.filter((t) => t.status !== "done");
-  const shown = show === "all" ? all : show === "open" ? open : all.filter((t) => t.status === "done");
+  const open = all.filter(isOpen);
+  const progress = countTasks(all);
+  const shown = show === "all" ? all : show === "open" ? open : all.filter((t) => t.status === show);
+  // A project's report also says how each document stands; it counts all of a document's tasks, not only those shown.
+  const perDocument = new Map<string, Task[]>();
+  if (!document) for (const t of all) perDocument.set(t.document.slug, [...(perDocument.get(t.document.slug) ?? []), t]);
   const groups = new Map<string, Task[]>();
   for (const t of shown) groups.set(t.document.slug, [...(groups.get(t.document.slug) ?? []), t]);
 
@@ -330,10 +453,12 @@ export function Tasks({
         )
       ) : (
         <>
+          <ProgressReport progress={progress} />
           <div className="task-toolbar">
             <select className="input input-sm" aria-label="Show" value={show} onChange={(e) => setShow(e.target.value as Show)}>
               <option value="open">Open ({open.length})</option>
-              <option value="done">Done ({all.length - open.length})</option>
+              <option value="done">Done ({progress.done})</option>
+              <option value="deferred">Deferred ({progress.deferred})</option>
               <option value="all">All ({all.length})</option>
             </select>
             <div className="task-toolbar-actions">
@@ -353,7 +478,7 @@ export function Tasks({
             </div>
           </div>
           {finding}
-          {shown.length === 0 && <Empty title={show === "open" ? "Nothing left to do" : "Nothing done yet"} />}
+          {shown.length === 0 && <Empty title={show === "open" ? "Nothing left to do" : show === "deferred" ? "Nothing deferred" : "Nothing done yet"} />}
           {[...groups.values()].map((list) => (
             <section key={list[0]!.document.slug} aria-label={list[0]!.document.title}>
               {!document && (
@@ -361,6 +486,7 @@ export function Tasks({
                   <Link to={`/p/${project}/d/${list[0]!.document.slug}?tab=tasks`}>{list[0]!.document.title}</Link>
                 </h2>
               )}
+              {!document && <ProgressReport compact progress={countTasks(perDocument.get(list[0]!.document.slug) ?? [])} />}
               <ul className="task-list">
                 {list.map((t) => (
                   <TaskItem
@@ -370,6 +496,7 @@ export function Tasks({
                     canEdit={canEdit}
                     latest={document?.latestVersion}
                     onEdit={() => setEditing(t)}
+                    onDefer={() => setDeferring(t)}
                     onDelete={() => setDeleting(t)}
                   />
                 ))}
@@ -383,6 +510,7 @@ export function Tasks({
       <ExportDialog open={exporting} onClose={() => setExporting(false)} project={project} document={document?.slug} show={show} tasks={shown} />
       {sending && board && <SendToBoardDialog project={project} board={board} tasks={shown.filter((t) => !t.ticket)} onClose={() => setSending(false)} />}
       {editing && <EditTaskDialog project={project} task={editing} onClose={() => setEditing(null)} />}
+      {deferring && <DeferDialog project={project} task={deferring} onClose={() => setDeferring(null)} />}
       <ConfirmDialog
         open={deleting !== null}
         onClose={() => setDeleting(null)}
@@ -410,8 +538,8 @@ export function Tasks({
         error={clear.error}
       >
         <p>
-          This removes every task {document ? "of this document" : "of every document in this project"} for everyone: {open.length} open and{" "}
-          {all.length - open.length} done. It can't be undone; export them first if you might need them.
+          This removes every task {document ? "of this document" : "of every document in this project"} for everyone: {open.length} open,{" "}
+          {progress.done} done and {progress.deferred} deferred. It can't be undone; export them first if you might need them.
         </p>
       </ConfirmDialog>
     </div>

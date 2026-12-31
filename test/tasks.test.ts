@@ -60,6 +60,13 @@ it("finding tasks again keeps people's changes; only editors change them, throug
   expect(again).toHaveLength(3);
   expect(again[0]).toMatchObject({ id: bulbs!.id, status: "done", notes: "From the co-op" });
 
+  // Deferred tasks aren't open, the report counts every status whatever is asked for, and taking one up drops its reason.
+  await admin.patch(`/api/projects/garden/tasks/${formula!.id}`, { status: "deferred", deferredReason: "Not ours" });
+  const report = (await admin.get("/api/projects/garden/tasks?status=open")).body;
+  expect(report.tasks).toHaveLength(1);
+  expect(report.progress).toEqual({ todo: 1, doing: 0, done: 1, deferred: 1, total: 3 });
+  expect((await admin.patch(`/api/projects/garden/tasks/${formula!.id}`, { status: "todo" })).body.task).toMatchObject({ status: "todo", deferredReason: "" });
+
   // Viewers read; they can't change tasks, nor reach them through a project they own.
   expect((await member.get("/api/projects/garden/tasks?status=open")).body.tasks).toHaveLength(2);
   expect((await member.post("/api/projects/garden/documents/plan/tasks/generate", { engine: "local" })).status).toBe(403);
