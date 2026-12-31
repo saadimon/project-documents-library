@@ -91,7 +91,8 @@ export interface Suggestion {
 /** A background job of the person's, shown as a notification. */
 export interface Activity {
   id: string;
-  kind: "draft" | "summary" | "tasks";
+  /** "brief" is a project's: its slug is "". */
+  kind: "draft" | "summary" | "tasks" | "brief";
   title: string;
   ref: string;
   project: string;
@@ -271,6 +272,21 @@ export interface Task {
   completedAt: string | null;
   /** Its ticket on the connected board, once someone sent it there. */
   ticket: { key: string; url: string | null } | null;
+}
+
+/** A project's brief: what it is, who is in it and what its documents are. */
+export interface ProjectBrief {
+  brief: {
+    text: string;
+    /** The model that wrote it; null once a person has edited it. */
+    model: string | null;
+    updatedBy: string;
+    updatedAt: string;
+    /** Documents added or changed since, which the brief doesn't know about. */
+    changedSince: number;
+  } | null;
+  /** Who is writing it right now. */
+  running: string | null;
 }
 
 /** The board column for each status; "deferred" is "" or missing when the board has none for it. */

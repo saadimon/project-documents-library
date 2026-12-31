@@ -8,7 +8,7 @@ import { activityChanged } from "./live.js";
 
 /**
  * What a person's background jobs are doing (drafts being filled in, summaries being
- * written, tasks being found), for the notifications the web UI shows while they get on with
+ * written, tasks being found, a project's brief being written), for the notifications the web UI shows while they get on with
  * other work. Stored, so a finished job's notification outlives a restart. The jobs
  * themselves run in this process: one a restart cut short is marked failed when the server
  * next starts, and the person who started a job can stop it.
@@ -18,7 +18,8 @@ export type ActivityState = "running" | "done" | "failed" | "stopped";
 
 interface ActivityRow {
   id: string;
-  kind: "draft" | "summary" | "tasks";
+  /** "brief" is a project's, so its slug is "". */
+  kind: "draft" | "summary" | "tasks" | "brief";
   title: string;
   project: string;
   slug: string;
@@ -98,7 +99,7 @@ export function listActivity(ctx: Ctx, actor: Actor) {
     id: a.id,
     kind: a.kind,
     title: a.title,
-    ref: formatRef(a.project, a.slug),
+    ref: a.slug ? formatRef(a.project, a.slug) : a.project,
     project: a.project,
     slug: a.slug,
     state: a.state,

@@ -8,6 +8,8 @@ import { addUser, makeApp, setupAdmin, type Client } from "./helpers.js";
  * A local model that finds the same three tasks every time, one of them written as a spreadsheet
  * formula, and takes its time over a document about a greenhouse.
  */
+/** Every request the model got, to check what it was told. */
+const prompts: string[] = [];
 let server: http.Server;
 let env: ReturnType<typeof makeApp>;
 beforeAll(async () => {
@@ -19,6 +21,7 @@ beforeAll(async () => {
     ];
     let body = "";
     req.on("data", (d) => (body += d)).on("end", () => {
+      prompts.push(body);
       const reply = () => res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ tasks }) } }] }));
       if (body.includes("Greenhouse")) setTimeout(reply, 300);
       else reply();
@@ -56,7 +59,18 @@ it("finding tasks again keeps people's changes; only editors change them, throug
   expect(formula).toMatchObject({ assignee: "" });
 
   await admin.patch(`/api/projects/garden/tasks/${bulbs!.id}`, { status: "done", notes: "From the co-op" });
+  // The project's brief is written from published documents only, by editors, and then goes with the next file's tasks.
+  await admin.post("/api/projects/garden/documents", { slug: "koi", title: "Koi purchase", content: "Twelve koi, in secret", filename: "koi.txt", draft: true });
+  expect((await member.put("/api/projects/garden/brief", { text: "Mine now" })).status).toBe(403);
+  expect((await member.post("/api/projects/garden/brief/generate", { engine: "local" })).status).toBe(403);
+  expect((await admin.post("/api/projects/garden/brief/generate", { engine: "local" })).status).toBe(202);
+  for (let i = 0; i < 100 && (await admin.get("/api/projects/garden/brief")).body.running; i++) await new Promise((r) => setTimeout(r, 20));
+  expect((await member.get("/api/projects/garden/brief")).body.brief.text).toContain("Order bulbs");
+  expect(prompts.at(-1)).toContain("<documents>");
+  expect(prompts.at(-1)).not.toContain("Koi");
+
   const again = await generate(admin);
+  expect(prompts.at(-1)).toContain("<project>");
   expect(again).toHaveLength(3);
   expect(again[0]).toMatchObject({ id: bulbs!.id, status: "done", notes: "From the co-op" });
 

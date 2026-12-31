@@ -22,6 +22,7 @@ import {
   type SystemReport,
   type TagCount,
   type BoardSettings,
+  type ProjectBrief,
   type Task,
   type TextResponse,
   type User,
@@ -221,6 +222,15 @@ export function useTasks(project: string, document?: string) {
   return useQuery({
     queryKey: ["tasks", project, document ?? null],
     queryFn: () => api.get<{ tasks: Task[]; running: string | null }>(`${paths.project(project)}/tasks${qs({ document })}`),
+    refetchInterval: (q) => (q.state.data?.running ? 3000 : false),
+  });
+}
+
+/** The project's brief. Polls while a model is writing it. */
+export function useBrief(project: string) {
+  return useQuery({
+    queryKey: ["brief", project],
+    queryFn: () => api.get<ProjectBrief>(`${paths.project(project)}/brief`),
     refetchInterval: (q) => (q.state.data?.running ? 3000 : false),
   });
 }

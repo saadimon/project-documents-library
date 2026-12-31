@@ -234,6 +234,18 @@ extracted text refresh when you, someone else, an assistant or a background job 
 one event stream (`GET /api/events`) that says only which project changed; a reverse proxy in front of the app must
 not buffer that response.
 
+### Project brief
+
+A project's **Brief** tab holds a page on what the project is, who is in it, the names it keeps using and the
+kinds of documents it holds. **Write the brief** has a model write it from what the library already says about
+each published document (title, description, tags and summary), not from the files themselves, and never from
+drafts. Editors can correct it by hand, and it says when documents have changed since it was written.
+
+The brief is the project's context for work on a single file: the suggested details and tags of a new document,
+and the tasks found in a document, are worked out knowing it, so a tag can say what the document is within the
+project. It never changes a document, and summaries don't use it: a summary belongs to the file, which can sit
+in several projects.
+
 ### Tasks
 
 **Generate tasks** on a document finds what it asks people to do: action items, commitments and deadlines. Each
@@ -473,6 +485,8 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `POST projects/:p/documents/:a/tasks/generate` | Editors: `{ engine: "claude" \| "local" \| a provider id, model? }`; finds tasks in the background (202) |
 | `GET projects/:p/board` | Whether the server has a task board, and what the project is connected to (never the token) |
 | `POST projects/:p/board/choices` | Owners: `{ token? }`; the board projects, boards and columns the token can see |
+| `GET/PUT projects/:p/brief` | The project's brief; editors save their own wording with `{ text }` (empty removes it) |
+| `POST projects/:p/brief/generate` | Editors: write the brief in the background with `{ engine, model? }` |
 | `PUT/DELETE projects/:p/board` | Owners: connect `{ token?, project, board, columns: { todo, doing, done, deferred? } }` / disconnect |
 | `POST projects/:p/board/tasks` | Editors: `{ tasks: [id…] }`; sends those tasks to the board, one ticket each; returns `{ sent, alreadyConnected }` |
 | `POST projects/:p/board/sync` | Editors: sync connected tasks now instead of waiting for the next round |

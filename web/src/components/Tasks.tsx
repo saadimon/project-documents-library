@@ -5,6 +5,7 @@ import { api, paths, qs, type EngineChoice, type Engines, type Task, type TaskPr
 import { pluralize } from "../format";
 import { useBoard, useTasks } from "../queries";
 import { SendToBoardDialog } from "./Board";
+import { EngineButtons } from "./EngineButtons";
 import { ModelMenu } from "./ModelMenu";
 import { Badge, Button, ConfirmDialog, CopyButton, Dialog, Empty, ErrorBox, Field, Spinner } from "./ui";
 
@@ -152,29 +153,7 @@ export function GenerateTasksButton({
           {engines && choices.length ? (
             <>
               <p>Reads the document and lists what it asks people to do. It runs in the background, and tasks already on the list stay as they are.</p>
-              <div className="task-engines">
-                {engines.claude && (
-                  <span className="split">
-                    <Button variant="primary" onClick={() => generate.mutate({ engine: "claude" })} busy={generate.isPending && generate.variables.engine === "claude"}>
-                      Use Claude ({engines.claude.model})
-                    </Button>
-                    <ModelMenu variant="primary" disabled={generate.isPending} onPick={(model) => generate.mutate({ engine: "claude", model })} />
-                  </span>
-                )}
-                {engines.others.map((o) => (
-                  <Button key={o.id} variant={engines.claude ? "secondary" : "primary"} onClick={() => generate.mutate({ engine: o.id })} busy={generate.isPending && generate.variables.engine === o.id}>
-                    Use {o.name} ({o.model})
-                  </Button>
-                ))}
-                {engines.local && (
-                  <Button onClick={() => generate.mutate({ engine: "local" })} busy={generate.isPending && generate.variables.engine === "local"}>
-                    Use the local model ({engines.local.model})
-                  </Button>
-                )}
-              </div>
-              {(engines.claude || engines.others.length > 0) && engines.local && (
-                <p className="hint">Claude and other providers use your own API keys. The local model is free but can take several minutes.</p>
-              )}
+              <EngineButtons engines={engines} onPick={(run) => generate.mutate(run)} busy={generate.isPending ? generate.variables.engine : null} />
             </>
           ) : (
             <p>

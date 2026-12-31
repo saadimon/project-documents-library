@@ -462,4 +462,16 @@ export const migrations: string[] = [
   ALTER TABLE tasks_next RENAME TO tasks;
   CREATE INDEX tasks_document ON tasks(document_id, position);
   `,
+
+  // 16: A project's brief: what it is, who is in it and what its documents are, written by a
+  // model from the documents' summaries or by an editor. Background for work on single files.
+  `
+  CREATE TABLE project_briefs (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    text       TEXT NOT NULL,
+    model      TEXT,                    -- who wrote it, NULL when a person did or edited it
+    updated_by TEXT NOT NULL REFERENCES users(id),
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];

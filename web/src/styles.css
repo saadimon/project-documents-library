@@ -1762,6 +1762,23 @@ a.btn {
   text-align: right;
 }
 
+/* A project's brief */
+.brief {
+  max-width: 900px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.brief-text h3 {
+  font-size: 0.95rem;
+  margin: 14px 0 2px;
+}
+.brief-text p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Tasks, on a document and across a project */
 .tasks {
   max-width: 900px;

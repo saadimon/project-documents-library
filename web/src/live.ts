@@ -5,7 +5,7 @@ import { useEffect } from "react";
 type LiveEvent = { project?: string; activity?: true };
 
 /** Queries about one project (its slug is the second part of their key), and lists that span projects. */
-const PER_PROJECT = new Set(["project", "document", "versions", "text", "comments", "tasks", "board"]);
+const PER_PROJECT = new Set(["project", "document", "versions", "text", "comments", "tasks", "board", "brief"]);
 const ACROSS = new Set(["search", "projects", "tags"]);
 
 /**

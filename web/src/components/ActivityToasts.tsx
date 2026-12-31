@@ -50,8 +50,8 @@ export function ActivityToasts() {
           </span>
           <div className="toast-body">
             <div className="toast-title">
-              {a.kind === "draft" ? (a.state === "done" ? "Draft ready: " : "Draft: ") : a.kind === "tasks" ? "Tasks: " : "Summary: "}
-              <Link to={`/p/${a.project}/d/${a.slug}${a.kind === "tasks" ? "?tab=tasks" : ""}`} onClick={() => a.state !== "running" && dismiss.mutate(a.id)}>
+              {a.kind === "draft" ? (a.state === "done" ? "Draft ready: " : "Draft: ") : a.kind === "tasks" ? "Tasks: " : a.kind === "brief" ? "Project brief: " : "Summary: "}
+              <Link to={a.kind === "brief" ? `/p/${a.project}?tab=brief` : `/p/${a.project}/d/${a.slug}${a.kind === "tasks" ? "?tab=tasks" : ""}`} onClick={() => a.state !== "running" && dismiss.mutate(a.id)}>
                 {a.title}
               </Link>
             </div>
