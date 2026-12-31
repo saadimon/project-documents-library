@@ -347,6 +347,10 @@ const sending = new Set<string>();
 /**
  * Sends the chosen tasks to the connected board, one ticket each, and connects them. Tasks that
  * already have a ticket are left out. If the board refuses partway, the ones sent stay connected.
+ *
+ * A task whose title a ticket on the board already has is connected to that ticket, not sent as
+ * a second one: boards are often filled by hand from the same list before the project is
+ * connected. The ticket is left as it is, and the next sync brings its state to the task.
  */
 export async function sendToBoard(ctx: Ctx, actor: Actor, slug: string, ids: string[]) {
   const { project } = loadProject(ctx, actor, slug, "editor");
@@ -364,25 +368,34 @@ export async function sendToBoard(ctx: Ctx, actor: Actor, slug: string, ids: str
   );
   const fresh = tasks.filter((t) => !t.ticket && !sending.has(t.id));
   let sent = 0;
+  let matched = 0;
   for (const t of fresh) sending.add(t.id);
   try {
     const board = fresh.length ? await openLinked(ctx, url, link) : null;
+    const unclaimed = fresh.length ? await unclaimedTickets(ctx, board!) : new Map<string, z.infer<typeof Ticket>>();
     for (const t of fresh) {
       const member = memberFor(board!, t);
-      const made = shaped(
-        Ticket,
-        await board!.call("create_ticket", {
-          project: link.board_project,
-          board: link.board,
-          column: board!.columns[t.status],
-          type: "task",
-          title: boardTitle(t.title),
-          description: descriptionFor(board!, t),
-          ...(member ? { assignee: member } : {}),
-          ...(t.due_date ? { due: t.due_date } : {}),
-        }),
-      );
-      const synced: Synced = { title: boardTitle(t.title), status: t.status, assignee: member, due: t.due_date, notes: t.notes };
+      const existing = unclaimed.get(titleKey(t.title));
+      if (existing) unclaimed.delete(titleKey(t.title));
+      const made =
+        existing ??
+        shaped(
+          Ticket,
+          await board!.call("create_ticket", {
+            project: link.board_project,
+            board: link.board,
+            column: board!.columns[t.status],
+            type: "task",
+            title: boardTitle(t.title),
+            description: descriptionFor(board!, t),
+            ...(member ? { assignee: member } : {}),
+            ...(t.due_date ? { due: t.due_date } : {}),
+          }),
+        );
+      if (existing) matched++;
+      // For a ticket that was already there, the task's own values are the starting point, so
+      // whatever differs on the board counts as the board's change and comes here at the next sync.
+      const synced: Synced = { title: existing?.title ?? boardTitle(t.title), status: t.status, assignee: member, due: t.due_date, notes: t.notes };
       run(
         ctx.db,
         "UPDATE tasks SET ticket = ?, ticket_url = ?, ticket_synced = ? WHERE id = ?",
@@ -404,7 +417,29 @@ export async function sendToBoard(ctx: Ctx, actor: Actor, slug: string, ids: str
       projectChanged(ctx, project.id);
     }
   }
-  return { sent, alreadyConnected: tasks.length - fresh.length };
+  return { sent, matched, alreadyConnected: tasks.length - fresh.length };
+}
+
+/** Titles that differ only in case or spacing are the same title. */
+const titleKey = (title: string) => boardTitle(title).replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * The board's tickets no task is connected to yet, by title. Only the 200 the board lists, and
+ * a title two tickets share is left out: there is no telling which one a task means.
+ */
+async function unclaimedTickets(ctx: Ctx, board: Board): Promise<Map<string, z.infer<typeof Ticket>>> {
+  const { link } = board;
+  const listed = shaped(z.object({ tickets: z.array(Ticket) }), await board.call("list_tickets", { project: link.board_project, board: link.board, limit: 200 }));
+  const claimed = new Set(all<{ ticket: string }>(ctx.db, "SELECT ticket FROM tasks WHERE ticket IS NOT NULL").map((r) => r.ticket));
+  const byTitle = new Map<string, z.infer<typeof Ticket>>();
+  const shared = new Set<string>();
+  for (const ticket of listed.tickets) {
+    const key = titleKey(ticket.title);
+    if (byTitle.has(key)) shared.add(key);
+    byTitle.set(key, ticket);
+  }
+  for (const [key, ticket] of byTitle) if (shared.has(key) || claimed.has(ticket.key)) byTitle.delete(key);
+  return byTitle;
 }
 
 /** Returns the first thing that went wrong with a single task, or null. Throws when the board can't be used at all. */

@@ -82,12 +82,12 @@ it("only chosen tasks go to the board, by people allowed to; connected tasks the
   expect(tickets).toHaveLength(0);
   expect((await member.post("/api/projects/garden/board/tasks", { tasks: [bulbs] })).status).toBe(403);
   await member.put("/api/projects/mine/board", { ...link, token: "board-token" });
-  expect((await member.post("/api/projects/mine/board/tasks", { tasks: [bulbs] })).body).toEqual({ sent: 0, alreadyConnected: 0 });
+  expect((await member.post("/api/projects/mine/board/tasks", { tasks: [bulbs] })).body).toEqual({ sent: 0, matched: 0, alreadyConnected: 0 });
   expect(tickets).toHaveLength(0);
 
   // Sending one task makes one ticket, once, assigned to the board member the name matches.
-  expect((await admin.post("/api/projects/garden/board/tasks", { tasks: [bulbs] })).body).toEqual({ sent: 1, alreadyConnected: 0 });
-  expect((await admin.post("/api/projects/garden/board/tasks", { tasks: [bulbs] })).body).toEqual({ sent: 0, alreadyConnected: 1 });
+  expect((await admin.post("/api/projects/garden/board/tasks", { tasks: [bulbs] })).body).toEqual({ sent: 1, matched: 0, alreadyConnected: 0 });
+  expect((await admin.post("/api/projects/garden/board/tasks", { tasks: [bulbs] })).body).toEqual({ sent: 0, matched: 0, alreadyConnected: 1 });
   expect(tickets).toMatchObject([{ key: "BRD-1", title: "Order bulbs", column: "To do", assignee: "Mira Khan", due: "2026-03-31" }]);
   const list = async () => (await admin.get("/api/projects/garden/tasks")).body.tasks as { id: string; title: string; status: string; ticket: unknown }[];
   expect((await list()).find((t) => t.id === pond)!.ticket).toBeNull();
@@ -108,4 +108,11 @@ it("only chosen tasks go to the board, by people allowed to; connected tasks the
   expect(tickets[0]).toMatchObject({ title: "Order tulip bulbs", column: "In progress", due: null });
   await admin.post("/api/projects/garden/board/sync");
   expect(calls.filter((c) => c === "update_ticket" || c === "move_ticket")).toEqual(["update_ticket", "move_ticket"]);
+
+  // A task the board already has a ticket for is connected to it, not sent again, and takes its state.
+  tickets.push({ key: "BRD-2", title: "dig the  pond", column: "Done", assignee: null, due: null, description: "by hand", url: "https://board.example/BRD-2" });
+  expect((await admin.post("/api/projects/garden/board/tasks", { tasks: [pond] })).body).toEqual({ sent: 1, matched: 1, alreadyConnected: 0 });
+  expect(tickets).toHaveLength(2);
+  await admin.post("/api/projects/garden/board/sync");
+  expect((await list()).find((t) => t.id === pond)).toMatchObject({ status: "done", ticket: { key: "BRD-2" } });
 });

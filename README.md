@@ -255,7 +255,8 @@ spreadsheets), a Markdown checklist (GitHub, GitLab), or a plain list to paste i
 server sets `BOARD_URL` to the board's MCP address (`https://<board>/api/mcp`). A project's owner then connects
 the project to one board in the project's **Settings**, with a token from the board's Account page, and says
 which column stands for To do, In progress and Done. Tasks are still made in the library only; on a Tasks tab,
-editors choose which to send. Each one sent becomes a ticket and shows **Connected** with a link to it. From
+editors choose which to send. Each one sent becomes a ticket and shows **Connected** with a link to it. A task
+whose title a ticket on the board already has is connected to that ticket, and takes its state. From
 then on a change to the title, status, assignee or due date on either side reaches the other: at once from the
 library, within a minute from the board. If both sides change the same field in between, the board's value
 stays. Notes go into the ticket's description with a link back to the document, but aren't read back. Tickets

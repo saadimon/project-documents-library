@@ -205,7 +205,7 @@ export function SendToBoardDialog({ project, board, tasks, onClose }: { project:
           <p>Every task shown is already connected to the board.</p>
         ) : (
           <>
-            <p className="hint">Each becomes a ticket and stays connected to it: later changes on either side show up on the other.</p>
+            <p className="hint">Each becomes a ticket and stays connected to it: later changes on either side show up on the other. A task the board already has a ticket for, by title, is connected to that ticket.</p>
             <label className="board-pick">
               <input type="checkbox" checked={chosen.size === tasks.length} onChange={(e) => setChosen(new Set(e.target.checked ? tasks.map((t) => t.id) : []))} />
               <strong>All {tasks.length}</strong>
