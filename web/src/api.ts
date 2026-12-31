@@ -76,7 +76,8 @@ export interface ProviderSettings {
 }
 
 export type SummaryState = (
-  | { state: "done"; summary: string; description: string; model: string; createdAt: string }
+  /** byHand: an editor wrote or corrected it, and `model` is their name. */
+  | { state: "done"; summary: string; description: string; model: string; byHand: boolean; createdAt: string }
   | { state: "failed"; error: string; model: string }
   | { state: "short"; minChars: number }
   | { state: "waiting" | "unavailable" | "queued" | "missing" | "none" }
@@ -468,6 +469,7 @@ export interface SummaryVersion {
   summary: string;
   description: string;
   model: string;
+  byHand: boolean;
   createdAt: string;
 }
 export type TextResponse = TextState & {

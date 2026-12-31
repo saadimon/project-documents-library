@@ -185,6 +185,12 @@ describe("summaries", () => {
     expect((await member.put("/api/projects/harbour/documents/repairs/summary", { id: koi.id })).status).toBe(403);
     expect((await admin.put("/api/projects/harbour/documents/repairs/summary", { id: koi.id })).status).toBe(404);
 
+    // An editor's own wording becomes one more version, in use and searchable; the earlier ones stay. Viewers can't.
+    expect((await member.patch("/api/projects/harbour/documents/repairs/summary", { summary: "Defaced." })).status).toBe(403);
+    expect((await member.patch("/api/projects/garden/documents/plan/summary", { summary: "A plan for a rose bed." })).body.summary).toMatchObject({ byHand: true, model: "member" });
+    expect((await history()).versions).toMatchObject([{ byHand: false }, { byHand: false }, { summary: "A plan for a rose bed.", byHand: true }]);
+    expect(await search(member, "rose")).toEqual(["garden/plan"]);
+
     // Harbour's document is visible to the member but not theirs to edit, so it is never offered.
     expect((await mcp("next_document_to_summarize", {})).structuredContent).toMatchObject({ done: true });
 

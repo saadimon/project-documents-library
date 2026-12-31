@@ -2,7 +2,7 @@ import { now, transaction } from "../db/index.js";
 import { all, one, run } from "../db/query.js";
 import { TEXTUAL_SQL, extractionFor, isTextual, type DocumentType } from "../lib/document-types.js";
 import { StoppedError, TransientError, startWorker, type Worker } from "../lib/background.js";
-import { conflict, notFound } from "../lib/errors.js";
+import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { formatRef, parseRef } from "../lib/names.js";
 import { track } from "./activity.js";
 import { audit } from "./audit.js";
@@ -27,7 +27,8 @@ import { documentText, extractedRow, summaryRow, type SummaryRow } from "./text.
  * Recordings and images are summarized from their transcript and a description of what they
  * show, so a file waits until its text has been extracted. Results are keyed by blob, like
  * extracted text. Models get things wrong: the UI labels the output as generated, and it
- * never replaces what people wrote.
+ * never replaces what people wrote. Editors can correct a summary by hand; that is kept as
+ * one more version, like any other.
  */
 
 /** Shorter text is quicker to read than its summary would be. */
@@ -165,28 +166,34 @@ async function generate(ctx: Ctx, engine: Engine, f: FileInfo): Promise<{ summar
 }
 
 /** Makes this the file's summary. A written one also joins its history, where it can be picked again. */
-function store(ctx: Ctx, hash: string, row: { status: "done" | "failed"; summary: string; description: string; model: string; error: string | null }) {
+function store(
+  ctx: Ctx,
+  hash: string,
+  row: { status: "done" | "failed"; summary: string; description: string; model: string; error: string | null },
+  byHand = false,
+) {
+  const by_hand = byHand ? 1 : 0;
   transaction(ctx.db, () => {
     const ts = now();
     let versionId: number | null = null;
     if (row.status === "done" && (row.summary || row.description)) {
       versionId = one<{ id: number }>(
         ctx.db,
-        "INSERT INTO summary_versions (blob_hash, summary, description, model, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id",
-        hash, row.summary, row.description, row.model, ts,
+        "INSERT INTO summary_versions (blob_hash, summary, description, model, created_at, by_hand) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+        hash, row.summary, row.description, row.model, ts, by_hand,
       )!.id;
     }
-    setCurrent(ctx, hash, { ...row, created_at: ts, version_id: versionId });
+    setCurrent(ctx, hash, { ...row, created_at: ts, version_id: versionId, by_hand });
   });
 }
 
 function setCurrent(ctx: Ctx, hash: string, row: SummaryRow) {
   run(
     ctx.db,
-    `INSERT INTO summaries (blob_hash, status, summary, description, model, error, created_at, version_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO summaries (blob_hash, status, summary, description, model, error, created_at, version_id, by_hand) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (blob_hash) DO UPDATE SET status = excluded.status, summary = excluded.summary, description = excluded.description,
-       model = excluded.model, error = excluded.error, created_at = excluded.created_at, version_id = excluded.version_id`,
-    hash, row.status, row.summary, row.description, row.model, row.error, row.created_at, row.version_id,
+       model = excluded.model, error = excluded.error, created_at = excluded.created_at, version_id = excluded.version_id, by_hand = excluded.by_hand`,
+    hash, row.status, row.summary, row.description, row.model, row.error, row.created_at, row.version_id, row.by_hand,
   );
   reindexFile(ctx, hash);
   fileChanged(ctx, hash);
@@ -347,16 +354,46 @@ interface SummaryVersionRow {
   description: string;
   model: string;
   created_at: string;
+  by_hand: number;
 }
-const VERSION_COLUMNS = "id, summary, description, model, created_at";
+const VERSION_COLUMNS = "id, summary, description, model, created_at, by_hand";
 
 /** Every summary written of a file, oldest first, and which one is in use. */
 export function summaryHistory(ctx: Ctx, blobHash: string) {
   const rows = all<SummaryVersionRow>(ctx.db, `SELECT ${VERSION_COLUMNS} FROM summary_versions WHERE blob_hash = ? ORDER BY id`, blobHash);
   return {
     current: summaryRow(ctx, blobHash)?.version_id ?? null,
-    versions: rows.map((r) => ({ id: r.id, summary: r.summary, description: r.description, model: r.model, createdAt: r.created_at })),
+    versions: rows.map((r) => ({ id: r.id, summary: r.summary, description: r.description, model: r.model, byHand: r.by_hand === 1, createdAt: r.created_at })),
   };
+}
+
+export const MAX_SUMMARY_CHARS = 10_000;
+
+/**
+ * An editor's own summary of a version, or their correction of one: kept as a new version in
+ * the file's history and put in use, for everyone and for search. Earlier versions stay.
+ */
+export function editSummary(
+  ctx: Ctx,
+  actor: Actor,
+  projectSlug: string,
+  slug: string,
+  input: { version?: number | undefined; summary: string; description?: string | undefined },
+) {
+  const { document } = loadDocument(ctx, actor, projectSlug, slug, "editor");
+  const v = versionOf(ctx, document.id, input.version ?? document.latest_version);
+  // The one being written would replace the correction as soon as it is done.
+  if (running.has(v.blob_hash)) throw conflict("A new summary is being written. Edit it once that has finished");
+  const current = summaryRow(ctx, v.blob_hash);
+  const summary = input.summary.trim();
+  // What a picture shows stays as it is unless the person rewrites that too.
+  const description = input.description === undefined ? (current?.status === "done" ? current.description : "") : input.description.trim();
+  if (!summary && !description) throw badRequest("Write a summary to save");
+  if (current?.status === "done" && current.summary === summary && current.description === description) throw badRequest("Nothing was changed");
+  store(ctx, v.blob_hash, { status: "done", summary, description, model: actor.user.name, error: null }, true);
+  failures.delete(v.blob_hash);
+  audit(ctx, actor, "document.summary_edited", "document", document.id, { version: v.version });
+  return summaryState(ctx, document.type, v.mime_type, v.blob_hash);
 }
 
 /** Puts an earlier (or later) summary of a file back in use, for everyone and for search. */
@@ -376,7 +413,8 @@ export function chooseSummary(ctx: Ctx, actor: Actor, projectSlug: string, slug:
 }
 
 export type SummaryState = (
-  | { state: "done"; summary: string; description: string; model: string; createdAt: string }
+  /** byHand: an editor wrote or corrected it, and `model` is their name. */
+  | { state: "done"; summary: string; description: string; model: string; byHand: boolean; createdAt: string }
   | { state: "failed"; error: string; model: string }
   /** Its text is still being extracted. */
   | { state: "waiting" }
@@ -403,7 +441,7 @@ export function summaryState(ctx: Ctx, type: DocumentType, mimeType: string, blo
   };
   if (row?.status === "done") {
     if (row.summary || row.description) {
-      return { state: "done", summary: row.summary, description: row.description, model: row.model, createdAt: row.created_at, ...extra };
+      return { state: "done", summary: row.summary, description: row.description, model: row.model, byHand: row.by_hand === 1, createdAt: row.created_at, ...extra };
     }
     return short() ? { state: "short", minChars: MIN_SUMMARY_CHARS, ...extra } : { state: "none", ...extra };
   }

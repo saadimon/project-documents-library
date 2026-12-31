@@ -51,14 +51,16 @@ export interface SummaryRow {
   status: "done" | "failed";
   summary: string;
   description: string;
+  /** Who wrote it: a model, or the person's name when by_hand. */
   model: string;
   error: string | null;
   created_at: string;
   version_id: number | null;
+  by_hand: number;
 }
 
 export function summaryRow(ctx: Ctx, blobHash: string): SummaryRow | undefined {
-  return one<SummaryRow>(ctx.db, "SELECT status, summary, description, model, error, created_at, version_id FROM summaries WHERE blob_hash = ?", blobHash);
+  return one<SummaryRow>(ctx.db, "SELECT status, summary, description, model, error, created_at, version_id, by_hand FROM summaries WHERE blob_hash = ?", blobHash);
 }
 
 /**

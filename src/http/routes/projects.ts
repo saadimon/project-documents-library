@@ -5,7 +5,7 @@ import { badRequest } from "../../lib/errors.js";
 import { fileResponse } from "../../lib/file-response.js";
 import { textState } from "../../services/extract.js";
 import { engineForRun } from "../../services/claude-keys.js";
-import { chooseSummary, requestSummary, summaryHistory, summaryState } from "../../services/summaries.js";
+import { chooseSummary, editSummary, MAX_SUMMARY_CHARS, requestSummary, summaryHistory, summaryState } from "../../services/summaries.js";
 import { fillDraft } from "../../services/suggest.js";
 import * as documents from "../../services/documents.js";
 import { searchDocuments, type SearchFilters } from "../../services/search.js";
@@ -299,6 +299,15 @@ export function projectRoutes(ctx: Ctx) {
     const input = await body(c, z.object({ id: z.number().int().positive(), version: z.number().int().positive().optional() }));
     chooseSummary(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), input.version, input.id);
     return c.body(null, 204);
+  });
+
+  /** An editor's own wording, saved as a new version of the summary and put in use. */
+  app.patch("/:project/documents/:document/summary", async (c) => {
+    const input = await body(
+      c,
+      z.object({ summary: z.string().max(MAX_SUMMARY_CHARS), description: z.string().max(MAX_SUMMARY_CHARS).optional(), version: z.number().int().positive().optional() }),
+    );
+    return c.json({ summary: editSummary(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), input) });
   });
 
   /** A short-lived signed link that renders this document on the preview origin. */

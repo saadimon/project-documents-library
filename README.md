@@ -214,6 +214,8 @@ Claude runs on the model set in Settings. Tick other models there, and an arrow 
 one of them instead.
 Summaries are kept per file, so a new version gets a new one; they are labelled with the model that wrote them.
 Regenerating keeps the earlier ones: step through them under the summary and choose **Use this version** on the best.
+Editors can also **Edit** a summary, or write one themselves where there is none: their wording is saved as one more
+version, marked as written by them, and put in use.
 
 **Autofill.** When you pick a PDF, Office or text file in the new-document form, the title, description and tags are
 filled in from its content (only fields you left empty). Images and recordings take longer, so they have a **Fill in
@@ -477,6 +479,7 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET projects/:p/documents/:a/text?v=N` | Text read from a binary file: `{ state: "done", method, text }`, or `pending`, `failed`, `unavailable`, `none`; `text` for text formats. Also `summary`: its state, and the summary and description when done; and `summaryHistory`: every one written, and which is in use |
 | `POST projects/:p/documents/:a/summary` | Editors: `{ engine: "claude" \| "local" \| a provider id, model?, version? }` (`model`: a Claude model for this run, in place of your default); writes or rewrites the summary in the background (202) |
 | `PUT projects/:p/documents/:a/summary` | Editors: `{ id, version? }`; puts a summary from `summaryHistory` back in use |
+| `PATCH projects/:p/documents/:a/summary` | Editors: `{ summary, description?, version? }`; saves their own wording as a new version and puts it in use |
 | `GET projects/:p/tasks?document&status` | A project's tasks, or one document's; `status` is `open`, `todo`, `doing`, `done` or `deferred`; also returns `progress`, the count per status |
 | `GET projects/:p/tasks/export?format=csv\|md` | The same tasks as a file (same filters) |
 | `PATCH/DELETE projects/:p/tasks/:id` | Editors: change `{ title?, notes?, assignee?, dueDate?, status? }` / delete |

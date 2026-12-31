@@ -474,4 +474,10 @@ export const migrations: string[] = [
     updated_at TEXT NOT NULL
   );
   `,
+
+  // 17: A summary an editor wrote or corrected by hand: "model" then holds the person's name.
+  `
+  ALTER TABLE summary_versions ADD COLUMN by_hand INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE summaries ADD COLUMN by_hand INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
