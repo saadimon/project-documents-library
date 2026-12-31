@@ -11,6 +11,7 @@ import { OFFICE_MIME_TYPES, extractionFor, isTextual, type Extraction } from "..
 import { TransientError, networkReason, startWorker, type Worker } from "../lib/background.js";
 import { officeText } from "../lib/office.js";
 import { slowPost } from "../lib/slow-post.js";
+import { fileChanged } from "./live.js";
 import type { DocumentRow } from "./documents.js";
 import type { Ctx } from "./context.js";
 import { reindexFile } from "./search.js";
@@ -243,6 +244,7 @@ function store(ctx: Ctx, hash: string, row: { method: string; status: "done" | "
     run(ctx.db, "DELETE FROM summaries WHERE blob_hash = ?", hash);
     reindexFile(ctx, hash);
   });
+  fileChanged(ctx, hash);
 }
 
 /** Reads the text of one pending file in this lane. Returns false when there was nothing to do. */

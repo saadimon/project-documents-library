@@ -211,6 +211,7 @@ export function SaveDocumentDialog({
       if (draft && autofill.engine) {
         body.draft = true;
         body.autofill = autofill.engine;
+        if (autofill.model) body.autofillModel = autofill.model;
         if (!body.title && source === "paste") body.title = "Untitled draft";
       }
     }
@@ -220,6 +221,22 @@ export function SaveDocumentDialog({
   const close = () => {
     reset();
     onClose();
+  };
+
+  // Who fills in the form: Claude on the default model or one from the person's run menu, or the local model.
+  const claude = me?.claude.configured ? me.claude : null;
+  const fillers = [
+    ...(autofill.available.includes("claude") && claude
+      ? [claude.model, ...claude.menuModels.filter((id) => id !== claude.model)].map((id) => ({
+          value: id === claude.model ? "claude" : `claude:${id}`,
+          label: `with Claude (${id})`,
+        }))
+      : []),
+    ...(autofill.available.includes("local") ? [{ value: "local", label: "with the local model" }] : []),
+  ];
+  const pickFiller = (value: string) => {
+    autofill.setEngine(value === "local" ? "local" : "claude");
+    autofill.setModel(value.startsWith("claude:") ? value.slice("claude:".length) : null);
   };
 
   const needsTitle = !existing && !title.trim() && !(source === "upload" && file);
@@ -238,7 +255,7 @@ export function SaveDocumentDialog({
               onClick={() => submit(null, true)}
               busy={save.isPending && save.variables?.draft}
               disabled={!hasContent || save.isPending}
-              title="Save it now as a draft; the details and summary are filled in while you do other things"
+              title="Save it now as a draft only you can see; the details and summary are filled in while you do other things"
             >
               Save as draft and fill in
             </Button>
@@ -285,10 +302,19 @@ export function SaveDocumentDialog({
             <Button size="sm" onClick={fill} busy={autofill.running} disabled={source === "paste" ? !pasted.trim() : !file}>
               Fill in from {source === "paste" ? "text" : "file"}
             </Button>
-            {autofill.available.length > 1 && (
-              <select className="input input-sm" aria-label="Model" value={autofill.engine ?? ""} onChange={(e) => autofill.setEngine(e.target.value as "claude" | "local")} disabled={autofill.running}>
-                <option value="claude">with Claude</option>
-                <option value="local">with the local model</option>
+            {fillers.length > 1 && (
+              <select
+                className="input input-sm"
+                aria-label="Model"
+                value={autofill.model ? `claude:${autofill.model}` : (autofill.engine ?? "")}
+                onChange={(e) => pickFiller(e.target.value)}
+                disabled={autofill.running}
+              >
+                {fillers.map((f) => (
+                  <option key={f.value} value={f.value}>
+                    {f.label}
+                  </option>
+                ))}
               </select>
             )}
             <span className="muted small" role="status">

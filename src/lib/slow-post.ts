@@ -6,13 +6,15 @@ import type { Readable } from "node:stream";
  * A POST to a model server that may take many minutes to answer: a local model on a CPU, with
  * requests queued behind each other, or a long recording being transcribed. fetch gives up when
  * the response headers take more than five minutes, whatever its signal allows, and only the
- * undici package can change that; node:http waits as long as `timeoutMs`.
+ * undici package can change that; node:http waits as long as `timeoutMs`. Aborting `signal`
+ * drops the connection, which is also what tells a local model server to stop generating.
  */
 export function slowPost(
   url: string,
   headers: Record<string, string>,
   body: Buffer | Readable,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
@@ -28,8 +30,13 @@ export function slowPost(
       err.name = "TimeoutError";
       req.destroy(err);
     }, timeoutMs);
+    const abort = () => req.destroy(new Error("Stopped"));
+    signal?.addEventListener("abort", abort, { once: true });
     req.on("error", reject);
-    req.on("close", () => clearTimeout(timer));
+    req.on("close", () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    });
     if (Buffer.isBuffer(body)) req.end(body);
     else body.on("error", (err) => req.destroy(err)).pipe(req);
   });

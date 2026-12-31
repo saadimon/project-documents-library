@@ -119,9 +119,29 @@ describe("summaries", () => {
     await admin.patch("/api/projects/pantry/documents/jam", { draft: false });
     expect((await admin.get("/api/projects/pantry/documents/jam")).body.document.draft).toBe(false);
 
+    // A draft is private to its author until published: nobody else in the project finds or opens it.
+    const { client: other } = await addUser(env.app, admin, "other@example.com");
+    await member.post("/api/projects", { name: "Larder", visibility: "workspace" });
+    await member.post("/api/projects/larder/documents", { slug: "chutney", title: "Chutney", content: long("Apples and vinegar"), tags: ["secret-tag"], draft: true });
+    await member.post("/api/projects/larder/documents/chutney/tasks", { title: "Buy jars" });
+    const listed = async (c: Client) => ((await c.get("/api/projects/larder/documents")).body.items as { slug: string }[]).map((d) => d.slug);
+    expect(await listed(member)).toEqual(["chutney"]);
+    expect(await listed(other)).toEqual([]);
+    expect((await other.get("/api/projects/larder/documents/chutney")).status).toBe(404);
+    expect((await other.get("/api/projects/larder/documents/chutney/content")).status).toBe(404);
+    expect(await search(other, "vinegar")).toEqual([]);
+    expect((await other.get("/api/projects/larder/tasks")).body.tasks).toEqual([]);
+    expect((await other.get("/api/tags")).text).not.toContain("secret-tag");
+    expect((await other.get("/api/projects/larder")).body.project.documentCount).toBe(0);
+    await member.patch("/api/projects/larder/documents/chutney", { draft: false });
+    expect(await listed(other)).toEqual(["chutney"]);
+    // Publishing is one-way: making it a draft again would hide it from everyone but its author.
+    expect((await member.patch("/api/projects/larder/documents/chutney", { draft: true })).status).toBe(400);
+
     // Form suggestions are private to whoever asked.
-    const job = await member.post("/api/suggestions", { content: "Shopping list", engine: "claude" });
+    const job = await member.post("/api/suggestions", { content: "Shopping list", engine: "claude", model: "claude-opus-5-5" });
     expect(job.status).toBe(202);
+    expect((await member.post("/api/suggestions", { content: "Shopping list", engine: "claude", model: "claude-haiku-4-5" })).status).toBe(400);
     expect((await admin.get(`/api/suggestions/${job.body.id}`)).status).toBe(404);
   });
 

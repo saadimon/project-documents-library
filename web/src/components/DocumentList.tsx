@@ -24,7 +24,7 @@ function Row({
         <div className="document-row-title">
           {a.deleted ? <span className="title">{a.title}</span> : <Link className="title" to={documentUrl(a)}>{a.title}</Link>}
           <TypeBadge type={a.type} />
-          {a.draft && <Badge tone="warn">Draft</Badge>}
+          {a.draft && <Badge tone="warn" title="Only its author and admins can see it until it is published">Draft</Badge>}
           {a.match === "meaning" && (
             <Badge title="Found by meaning: it doesn't contain your search words">Related</Badge>
           )}

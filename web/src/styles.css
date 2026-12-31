@@ -1743,6 +1743,21 @@ a.btn {
   cursor: pointer;
   padding: 0 2px;
 }
+.toast-stop {
+  flex: none;
+  align-self: center;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.toast-stop:hover:not(:disabled) {
+  border-color: var(--text-3);
+}
 .toast-more {
   text-align: right;
 }

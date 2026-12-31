@@ -5,6 +5,8 @@ import { loadConfig } from "./config.js";
 import { openDb } from "./db/index.js";
 import { createPreviewApp } from "./preview/app.js";
 import { BlobStore } from "./storage/blobs.js";
+import { failInterruptedActivity } from "./services/activity.js";
+import { closeLiveStreams } from "./services/live.js";
 import { embeddingsEnabled, startEmbeddingIndexer } from "./services/embeddings.js";
 import { detectTools, startExtractor } from "./services/extract.js";
 import { purgeExpiredOAuth } from "./services/oauth.js";
@@ -23,6 +25,7 @@ const housekeeping = () => {
   purgeExpiredUploads(ctx);
 };
 housekeeping();
+failInterruptedActivity(ctx);
 const sweep = setInterval(housekeeping, 60 * 60 * 1000);
 sweep.unref();
 
@@ -49,6 +52,7 @@ function shutdown(signal: string) {
   stopIndexer();
   stopExtractor();
   stopSummarizer();
+  closeLiveStreams();
   let open = 2;
   const done = () => {
     if (--open > 0) return;

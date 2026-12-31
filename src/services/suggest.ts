@@ -3,13 +3,13 @@ import { all, one } from "../db/query.js";
 import { inferMime, inferType } from "../lib/document-types.js";
 import { newId } from "../lib/crypto.js";
 import { conflict, notFound } from "../lib/errors.js";
-import { formatRef, normalizeTag } from "../lib/names.js";
+import { normalizeTag } from "../lib/names.js";
 import { track } from "./activity.js";
-import { engineFor } from "./claude-keys.js";
+import { engineForRun } from "./claude-keys.js";
 import type { Actor, Ctx } from "./context.js";
 import { addTags, loadDocument, updateDocument, type VersionRow } from "./documents.js";
 import { chatJson, engineLabel, type Engine } from "./llm.js";
-import { loadProject } from "./projects.js";
+import { draftParams, draftVisibleSql, loadProject } from "./projects.js";
 import { readForModel } from "./reading.js";
 import { fileInfo, summarizeNow } from "./summaries.js";
 import { tagsOf } from "./tags.js";
@@ -57,14 +57,16 @@ export interface SuggestInput {
   mimeType?: string | undefined;
   project?: string | undefined;
   engine: "claude" | "local";
+  /** For Claude: a model other than the person's default, for this run. */
+  model?: string | undefined;
 }
 
-export function startSuggestion(ctx: Ctx, actor: Actor, input: SuggestInput): { id: string } {
+export async function startSuggestion(ctx: Ctx, actor: Actor, input: SuggestInput): Promise<{ id: string }> {
   requireWritable(actor);
   for (const [id, job] of jobs) if (Date.now() - job.createdAt > JOB_TTL_MS) jobs.delete(id);
   const mine = [...jobs.values()].filter((j) => j.userId === actor.user.id && j.state === "running");
   if (mine.length >= MAX_RUNNING_PER_USER) throw conflict("Wait for the forms already being filled in to finish");
-  const engine = engineFor(ctx, actor, input.engine);
+  const engine = await engineForRun(ctx, actor, input.engine, input.model);
   const upload = input.upload ? findUpload(ctx, actor, input.upload) : null;
   const projectTags = input.project ? tagsInProject(ctx, actor, input.project) : [];
   const id = newId();
@@ -85,7 +87,8 @@ export function getSuggestion(_ctx: Ctx, actor: Actor, id: string) {
 }
 
 /**
- * Fills in a draft's details in the background, then writes its summary. Only fields the
+ * Fills in a draft's details in the background with the engine given (from engineForRun, so
+ * it is known to work before the draft is saved), then writes its summary. Only fields the
  * person left empty are filled, and only if nobody has changed them since.
  */
 export function fillDraft(
@@ -93,23 +96,22 @@ export function fillDraft(
   actor: Actor,
   projectSlug: string,
   slug: string,
-  choice: "claude" | "local",
+  chosen: Engine,
   given: { title: boolean; description: boolean; tags: boolean },
 ): void {
   const { document } = loadDocument(ctx, actor, projectSlug, slug, "editor");
-  const engine = engineFor(ctx, actor, choice);
   const v = one<VersionRow>(ctx.db, "SELECT * FROM document_versions WHERE document_id = ? AND version = ?", document.id, document.latest_version)!;
   const before = { title: document.title, description: document.description };
   const projectTags = tagsInProject(ctx, actor, projectSlug);
-  const t = track(actor.user.id, {
+  const t = track(ctx, actor.user.id, {
     kind: "draft",
     title: document.title,
-    ref: formatRef(projectSlug, slug),
     project: projectSlug,
     slug,
     message: "Reading the file",
   });
-  const input: SuggestInput = { filename: v.filename ?? document.title, mimeType: v.mime_type, engine: choice };
+  const engine: Engine = { ...chosen, signal: t.signal };
+  const input: SuggestInput = { filename: v.filename ?? document.title, mimeType: v.mime_type, engine: engine.kind };
   void (async () => {
     const s = await suggest(ctx, engine, input, v.blob_hash, projectTags, t.step);
     const current = loadDocument(ctx, actor, projectSlug, slug, "editor").document;
@@ -134,8 +136,9 @@ function tagsInProject(ctx: Ctx, actor: Actor, slug: string): string[] {
   return all<{ name: string }>(
     ctx.db,
     `SELECT t.name FROM document_tags dt JOIN tags t ON t.id = dt.tag_id JOIN documents d ON d.id = dt.document_id
-     WHERE d.project_id = ? AND d.deleted_at IS NULL GROUP BY t.name ORDER BY COUNT(*) DESC LIMIT 60`,
+     WHERE d.project_id = ? AND d.deleted_at IS NULL AND ${draftVisibleSql("d")} GROUP BY t.name ORDER BY COUNT(*) DESC LIMIT 60`,
     project.id,
+    ...draftParams(actor),
   ).map((r) => r.name);
 }
 

@@ -69,6 +69,17 @@ export const VISIBLE_SQL = `(? = 'admin' OR p.visibility = 'workspace' OR EXISTS
   SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = ?))`;
 export const visibleParams = (actor: Actor) => [actor.user.role, actor.user.id] as const;
 
+/**
+ * Drafts are private until published: only whoever made one sees it, and admins, who see
+ * everything and can deal with a draft its author left behind. Every query that lists or
+ * loads documents for a person applies this, here as a check on a row and below as SQL over
+ * the documents alias given. Binds two values.
+ */
+export const canSeeDraft = (actor: Actor, d: { draft: number; created_by: string }) =>
+  d.draft === 0 || d.created_by === actor.user.id || actor.user.role === "admin";
+export const draftVisibleSql = (alias: string) => `(${alias}.draft = 0 OR ${alias}.created_by = ? OR ? = 'admin')`;
+export const draftParams = (actor: Actor) => [actor.user.id, actor.user.role] as const;
+
 function publicProject(p: ProjectRow, extra: { access?: Access | null; documentCount?: number } = {}) {
   return {
     id: p.id,
@@ -89,11 +100,12 @@ export function listProjects(ctx: Ctx, actor: Actor, opts: { includeArchived?: b
   const rows = all<ProjectRow & { document_count: number; member_role: ProjectRole | null }>(
     ctx.db,
     `SELECT p.*,
-       (SELECT COUNT(*) FROM documents a WHERE a.project_id = p.id AND a.deleted_at IS NULL) AS document_count,
+       (SELECT COUNT(*) FROM documents a WHERE a.project_id = p.id AND a.deleted_at IS NULL AND ${draftVisibleSql("a")}) AS document_count,
        (SELECT role FROM project_members m WHERE m.project_id = p.id AND m.user_id = ?) AS member_role
      FROM projects p
      WHERE ${VISIBLE_SQL} AND (? OR p.archived_at IS NULL)
      ORDER BY p.updated_at DESC`,
+    ...draftParams(actor),
     actor.user.id,
     ...visibleParams(actor),
     opts.includeArchived ? 1 : 0,
@@ -164,8 +176,9 @@ export function getProject(ctx: Ctx, actor: Actor, slug: string) {
   const { project, access } = loadProject(ctx, actor, slug);
   const count = one<{ n: number }>(
     ctx.db,
-    "SELECT COUNT(*) AS n FROM documents WHERE project_id = ? AND deleted_at IS NULL",
+    `SELECT COUNT(*) AS n FROM documents a WHERE a.project_id = ? AND a.deleted_at IS NULL AND ${draftVisibleSql("a")}`,
     project.id,
+    ...draftParams(actor),
   )!.n;
   return publicProject(project, { access, documentCount: count });
 }

@@ -298,7 +298,7 @@ export const tools: Tool[] = [
     name: "add_tasks",
     title: "Add tasks to a document",
     description:
-      "Add the tasks a document calls for to its task list. Read it with get_document first, and list its action items, to-dos, commitments and deadlines; don't invent any. Tasks already on the list are skipped, and existing ones are never changed. Everyone who can see the document sees them. Needs edit access.",
+      "Add the tasks a document calls for to its task list. Read it with get_document first, and list its action items, to-dos, commitments and deadlines; don't invent any. Work out who each is for and where it stands from what the document says. Tasks already on the list are skipped, and existing ones are never changed. Everyone who can see the document sees them. Needs edit access.",
     input: z.object({
       ref,
       tasks: z
@@ -306,7 +306,8 @@ export const tools: Tool[] = [
           z.object({
             title: z.string().min(1).max(tasks.MAX_TITLE_CHARS).describe("What to do, starting with a verb"),
             notes: z.string().max(tasks.MAX_NOTES_CHARS).optional().describe("Context from the document"),
-            assignee: z.string().max(tasks.MAX_ASSIGNEE_CHARS).optional().describe("The person or team the document names"),
+            assignee: z.string().max(tasks.MAX_ASSIGNEE_CHARS).optional().describe("Who is to do it: the person or team the document names, or who it clearly points to. Leave out when it doesn't show who"),
+            status: z.enum(tasks.TASK_STATUSES).optional().describe("done if the document says it was completed, doing if it says work is under way; todo otherwise and when omitted"),
             due_date: z.string().optional().describe("YYYY-MM-DD, only if the document gives a date"),
           }),
         )

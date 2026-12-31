@@ -7,6 +7,7 @@ import { all, one, run } from "../db/query.js";
 import { newId } from "../lib/crypto.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { loadDocument } from "./documents.js";
+import { projectChanged } from "./live.js";
 import { audit } from "./audit.js";
 import type { Actor, Ctx } from "./context.js";
 import { requireWritable } from "./users.js";
@@ -77,6 +78,7 @@ export function addComment(ctx: Ctx, actor: Actor, projectSlug: string, slug: st
     cleanBody(input.body),
     now(),
   );
+  projectChanged(ctx, document.project_id);
   return listComments(ctx, actor, projectSlug, slug).find((c) => c.id === id)!;
 }
 
@@ -91,6 +93,7 @@ export function editComment(ctx: Ctx, actor: Actor, projectSlug: string, slug: s
   const c = loadComment(ctx, document.id, commentId);
   if (c.user_id !== actor.user.id) throw forbidden("You can only edit your own comments");
   run(ctx.db, "UPDATE comments SET body = ?, edited_at = ? WHERE id = ?", cleanBody(body), now(), c.id);
+  projectChanged(ctx, document.project_id);
   return listComments(ctx, actor, projectSlug, slug).find((x) => x.id === c.id)!;
 }
 
@@ -102,6 +105,7 @@ export function deleteComment(ctx: Ctx, actor: Actor, projectSlug: string, slug:
   const own = c.user_id === actor.user.id;
   if (!own && access !== "owner") throw forbidden("Only the author or a project owner can delete a comment");
   run(ctx.db, "DELETE FROM comments WHERE id = ?", c.id);
+  projectChanged(ctx, document.project_id);
   // Moderation is worth a record; removing your own words is not.
   if (!own) audit(ctx, actor, "comment.delete", "document", document.id, { author: c.user_id, comment: c.id });
 }

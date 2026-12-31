@@ -4,7 +4,7 @@ import { DOCUMENT_TYPE_NAMES } from "../../lib/document-types.js";
 import { badRequest } from "../../lib/errors.js";
 import { fileResponse } from "../../lib/file-response.js";
 import { textState } from "../../services/extract.js";
-import { engineFor } from "../../services/claude-keys.js";
+import { engineForRun } from "../../services/claude-keys.js";
 import { chooseSummary, requestSummary, summaryHistory, summaryState } from "../../services/summaries.js";
 import { fillDraft } from "../../services/suggest.js";
 import * as documents from "../../services/documents.js";
@@ -162,14 +162,18 @@ export function projectRoutes(ctx: Ctx) {
   /**
    * With `autofill`, a model fills in what was left empty (title, description, tags) in the
    * background and writes the summary; the person follows it in their notifications.
+   * `autofillModel` runs it on a Claude model other than their default.
    */
   app.post("/:project/documents", async (c) => {
-    const { autofill, ...input } = await body(c, saveSchema.extend({ autofill: z.enum(["claude", "local"]).optional() }));
+    const { autofill, autofillModel, ...input } = await body(
+      c,
+      saveSchema.extend({ autofill: z.enum(["claude", "local"]).optional(), autofillModel: z.string().trim().min(1).max(100).optional() }),
+    );
     const actor = actorOf(c);
-    if (autofill) engineFor(ctx, actor, autofill); // refuse before saving if it can't run
+    const engine = autofill ? await engineForRun(ctx, actor, autofill, autofillModel) : null; // refuse before saving if it can't run
     const saved = documents.saveDocument(ctx, actor, c.req.param("project"), input, "create");
-    if (autofill) {
-      fillDraft(ctx, actor, saved.project, saved.slug, autofill, {
+    if (engine) {
+      fillDraft(ctx, actor, saved.project, saved.slug, engine, {
         title: !!input.title?.trim(),
         description: !!input.description?.trim(),
         tags: !!input.tags?.length,

@@ -7,8 +7,9 @@ import { PREVIEW_TTL_SECONDS, signPreview } from "../preview/token.js";
 import { badRequest, conflict, notFound, tooLarge } from "../lib/errors.js";
 import { assertSlug, formatRef, normalizeTags, parseRef, slugify, uniqueSlug } from "../lib/names.js";
 import { audit } from "./audit.js";
+import { projectChanged } from "./live.js";
 import type { Actor, Ctx } from "./context.js";
-import { loadProject, type ProjectRow } from "./projects.js";
+import { canSeeDraft, loadProject, type ProjectRow } from "./projects.js";
 import { indexDocument, removeFromIndex } from "./search.js";
 import { addTagsTo, removeTagFrom, setTagsOf, tagsOf } from "./tags.js";
 import { claimUpload } from "./uploads.js";
@@ -27,7 +28,7 @@ export interface DocumentRow {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
-  /** 1 while the details are being filled in or await review; shown to everyone, marked Draft. */
+  /** 1 while the details are being filled in or await review: private to its author until published (see canSeeDraft). */
   draft: number;
 }
 
@@ -175,6 +176,8 @@ export function saveDocument(
     if (existing && mode === "create") {
       throw conflict(`Document "${formatRef(project.slug, existing.slug)}" already exists`);
     }
+    // Someone else's private draft holds this slug: it can't be read, so it can't be given a new version.
+    if (existing && !canSeeDraft(actor, existing)) throw conflict(`The slug "${existing.slug}" is already taken in this project`);
 
     let document: DocumentRow;
     let created = false;
@@ -300,9 +303,13 @@ function insertVersion(
 
 function touchProject(ctx: Ctx, projectId: string, ts: string): void {
   run(ctx.db, "UPDATE projects SET updated_at = ? WHERE id = ?", ts, projectId);
+  projectChanged(ctx, projectId);
 }
 
-/** Loads a document with the access check. Deleted documents are visible only to editors. */
+/**
+ * Loads a document with the access check. Deleted documents are visible only to editors, and
+ * someone else's draft looks the same as a document that doesn't exist.
+ */
 export function loadDocument(
   ctx: Ctx,
   actor: Actor,
@@ -312,7 +319,7 @@ export function loadDocument(
 ) {
   const { project, access } = loadProject(ctx, actor, projectSlug, need);
   const document = findDocument(ctx, project, slug);
-  if (!document || (document.deleted_at && access === "viewer")) throw notFound("Document");
+  if (!document || !canSeeDraft(actor, document) || (document.deleted_at && access === "viewer")) throw notFound("Document");
   return { project, document, access };
 }
 
@@ -419,12 +426,14 @@ export function updateDocument(
     type?: DocumentType | undefined;
     description?: string | undefined;
     sourceUrl?: string | null | undefined;
-    /** false publishes a draft. */
+    /** false publishes a draft, for everyone who can see the project. Publishing can't be undone. */
     draft?: boolean | undefined;
   },
 ) {
   const { project, document } = loadDocument(ctx, actor, projectSlug, slug, "editor");
   if (document.deleted_at) throw conflict("Restore this document before editing it");
+  // It would vanish for everyone but its first author, whoever asked.
+  if (patch.draft && !document.draft) throw badRequest("A published document can't be made a draft again");
   const next: DocumentRow = {
     ...document,
     title: patch.title?.trim() || document.title,
@@ -450,6 +459,7 @@ export function updateDocument(
     const published = document.draft === 1 && next.draft === 0;
     audit(ctx, actor, published ? "document.publish" : "document.update", "document", next.id, patch);
   });
+  projectChanged(ctx, project.id);
   return detail(ctx, project, next);
 }
 
@@ -462,6 +472,7 @@ export function deleteDocument(ctx: Ctx, actor: Actor, projectSlug: string, slug
     removeFromIndex(ctx, document.id);
     audit(ctx, actor, "document.delete", "document", document.id, { ref: `${projectSlug}/${slug}` });
   });
+  projectChanged(ctx, document.project_id);
 }
 
 export function restoreDocument(ctx: Ctx, actor: Actor, projectSlug: string, slug: string) {
@@ -472,6 +483,7 @@ export function restoreDocument(ctx: Ctx, actor: Actor, projectSlug: string, slu
     indexDocument(ctx, restored);
     audit(ctx, actor, "document.restore", "document", document.id);
   });
+  projectChanged(ctx, project.id);
   return detail(ctx, project, restored);
 }
 
@@ -490,6 +502,7 @@ function editTags(
     change(document.id);
     audit(ctx, actor, "document.tags", "document", document.id, { tags: tagsOf(ctx, document.id) });
   });
+  projectChanged(ctx, project.id);
   return detail(ctx, project, document);
 }
 

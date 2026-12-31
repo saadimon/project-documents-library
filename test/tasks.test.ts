@@ -1,19 +1,28 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { failInterruptedActivity } from "../src/services/activity.js";
 import { addUser, makeApp, setupAdmin, type Client } from "./helpers.js";
 
-/** A local model that finds the same three tasks every time, one of them written as a spreadsheet formula. */
+/**
+ * A local model that finds the same three tasks every time, one of them written as a spreadsheet
+ * formula, and takes its time over a document about a greenhouse.
+ */
 let server: http.Server;
 let env: ReturnType<typeof makeApp>;
 beforeAll(async () => {
   server = http.createServer((req, res) => {
     const tasks = [
-      { title: "Order bulbs", notes: null, assignee: "Mira", due: "2026-03-31" },
+      { title: "Order bulbs", notes: null, assignee: "Mira", status: "In progress", due: "2026-03-31" },
       { title: "Dig the pond", assignee: "Team", due: "next spring" },
-      { title: '=HYPERLINK("http://evil.example","x")', notes: "" },
+      { title: '=HYPERLINK("http://evil.example","x")', notes: "", assignee: "admin" },
     ];
-    req.resume().on("end", () => res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ tasks }) } }] })));
+    let body = "";
+    req.on("data", (d) => (body += d)).on("end", () => {
+      const reply = () => res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ tasks }) } }] }));
+      if (body.includes("Greenhouse")) setTimeout(reply, 300);
+      else reply();
+    });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   env = makeApp({ llm: { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, model: "local-model", visionModel: "local-model" } });
@@ -23,10 +32,10 @@ afterAll(async () => {
   await new Promise<void>((r) => server.close(() => r()));
 });
 
-async function generate(client: Client) {
-  expect((await client.post("/api/projects/garden/documents/plan/tasks/generate", { engine: "local" })).status).toBe(202);
+async function generate(client: Client, slug = "plan", start = true) {
+  if (start) expect((await client.post(`/api/projects/garden/documents/${slug}/tasks/generate`, { engine: "local" })).status).toBe(202);
   for (let i = 0; i < 100; i++) {
-    const { body } = await client.get("/api/projects/garden/tasks?document=plan");
+    const { body } = await client.get(`/api/projects/garden/tasks?document=${slug}`);
     if (!body.running) return body.tasks as { id: string; title: string; status: string; dueDate: string | null }[];
     await new Promise((r) => setTimeout(r, 20));
   }
@@ -37,12 +46,14 @@ it("finding tasks again keeps people's changes; only editors change them, throug
   const { client: admin } = await setupAdmin(env.app);
   const { client: member } = await addUser(env.app, admin, "member@example.com");
   await admin.post("/api/projects", { name: "Garden", visibility: "workspace" }); // member can only view
-  await admin.post("/api/projects/garden/documents", { slug: "plan", content: "Beds, bulbs (Mira) and a pond", filename: "plan.txt" });
+  await admin.post("/api/projects/garden/documents", { slug: "plan", content: "Beds, bulbs by 31 March (Mira has started) and a pond", filename: "plan.txt" });
   await member.post("/api/projects", { name: "Mine" });
 
-  const [bulbs, pond] = await generate(admin);
-  expect(bulbs).toMatchObject({ title: "Order bulbs", assignee: "Mira", dueDate: "2026-03-31" });
-  expect(pond).toMatchObject({ dueDate: null, assignee: "" }); // not a date, and nobody the document names
+  const [bulbs, pond, formula] = await generate(admin);
+  expect(bulbs).toMatchObject({ title: "Order bulbs", assignee: "Mira", status: "doing", dueDate: "2026-03-31" });
+  expect(pond).toMatchObject({ dueDate: null, assignee: "", status: "todo" }); // not a date, and nobody the document names
+  // Being one of the project's people isn't enough: the document has to point to them.
+  expect(formula).toMatchObject({ assignee: "" });
 
   await admin.patch(`/api/projects/garden/tasks/${bulbs!.id}`, { status: "done", notes: "From the co-op" });
   const again = await generate(admin);
@@ -67,6 +78,24 @@ it("finding tasks again keeps people's changes; only editors change them, throug
   expect((await admin.delete("/api/projects/garden/tasks?document=plan")).body).toEqual({ deleted: 3 });
   expect((await admin.get("/api/projects/garden/tasks")).body.tasks).toMatchObject([{ title: "Paint the shed" }]);
   expect((await admin.delete("/api/projects/garden/tasks")).body).toEqual({ deleted: 1 });
+
+  // A run can be stopped by whoever started it, and nobody else; nothing more is added after that.
+  const running = async () => (await admin.get("/api/activity")).body.activity.find((a: any) => a.state === "running");
+  await admin.post("/api/projects/garden/documents", { slug: "greenhouse", content: "Greenhouse: glaze it", filename: "greenhouse.txt" });
+  expect((await admin.post("/api/projects/garden/documents/greenhouse/tasks/generate", { engine: "local" })).status).toBe(202);
+  const job = await running();
+  expect((await member.post(`/api/activity/${job.id}/stop`)).status).toBe(404);
+  expect((await admin.post(`/api/activity/${job.id}/stop`)).status).toBe(204);
+  expect(await generate(admin, "greenhouse", false)).toEqual([]);
+  expect((await admin.get("/api/activity")).body.activity[0]).toMatchObject({ id: job.id, state: "stopped" });
+
+  // A job the server was restarted under is reported as failed, not left running for ever.
+  expect((await admin.post("/api/projects/garden/documents/greenhouse/tasks/generate", { engine: "local" })).status).toBe(202);
+  failInterruptedActivity(env.ctx);
+  expect((await admin.get("/api/activity")).body.activity[0]).toMatchObject({ state: "failed", message: expect.stringContaining("restarted") });
+  await generate(admin, "greenhouse", false); // let it end before the next step
+  expect((await admin.get("/api/activity")).body.activity[0]).toMatchObject({ state: "failed" });
+  await admin.delete("/api/projects/garden/tasks?document=greenhouse");
 
   // Private to the project: people outside it get nothing.
   await admin.patch("/api/projects/garden", { visibility: "private" });

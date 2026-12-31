@@ -488,7 +488,7 @@ export function DocumentPage() {
       )}
       {doc.draft && !doc.deleted && (
         <div className="banner banner-warn" role="status">
-          This is a draft. Check its title, description, tags and summary, then publish it.
+          This is a draft, and only you and admins can see it. Check its title, description, tags and summary, then publish it for everyone in the project.
           {canEdit && (
             <Button size="sm" variant="primary" onClick={() => publish.mutate()} busy={publish.isPending}>
               Publish

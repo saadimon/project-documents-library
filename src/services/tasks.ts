@@ -9,15 +9,17 @@ import { audit } from "./audit.js";
 import { engineForRun } from "./claude-keys.js";
 import type { Actor, Ctx } from "./context.js";
 import { loadDocument, type VersionRow } from "./documents.js";
+import { projectChanged } from "./live.js";
 import { chatJson, engineLabel, sectionChars, type Engine } from "./llm.js";
-import { loadProject } from "./projects.js";
+import { StoppedError } from "../lib/background.js";
+import { draftParams, draftVisibleSql, loadProject } from "./projects.js";
 import { readForModel } from "./reading.js";
 import { fileInfo, sections } from "./summaries.js";
 
 /**
  * Tasks: what a document asks people to do. A model finds them when someone asks (the local
- * model or the person's own Claude, in the background), an assistant adds them through MCP,
- * or people type them in. They belong to a document and are listed per document and per
+ * model or the person's own Claude, in the background), working out who each is for and where
+ * it stands from what the document says; an assistant adds them through MCP, or people type them in. They belong to a document and are listed per document and per
  * project; anyone who can view sees them, editors change them.
  *
  * Finding tasks again only ever adds: tasks people edited, ticked off or wrote stay as they
@@ -41,6 +43,8 @@ export interface TaskInput {
   notes?: string | undefined;
   assignee?: string | undefined;
   dueDate?: string | null | undefined;
+  /** Where it stands according to whoever found it; "todo" when not given. */
+  status?: TaskStatus | undefined;
 }
 
 interface TaskRow {
@@ -96,12 +100,13 @@ export function listTasks(ctx: Ctx, actor: Actor, projectSlug: string, f: TaskFi
   const rows = all<TaskRow>(
     ctx.db,
     `SELECT t.*, d.slug, d.title AS document_title FROM tasks t JOIN documents d ON d.id = t.document_id
-     WHERE d.project_id = ? AND (d.id = ? OR (? IS NULL AND d.deleted_at IS NULL))
+     WHERE d.project_id = ? AND (d.id = ? OR (? IS NULL AND d.deleted_at IS NULL)) AND ${draftVisibleSql("d")}
        AND (? IS NULL OR t.status = ? OR (? = 'open' AND t.status <> 'done'))
      ORDER BY d.title COLLATE NOCASE, d.id, t.position`,
     project.id,
     document?.id ?? null,
     document?.id ?? null,
+    ...draftParams(actor),
     f.status ?? null,
     f.status ?? null,
     f.status ?? null,
@@ -167,22 +172,23 @@ function append(ctx: Ctx, actor: Actor, projectSlug: string, slug: string, versi
         notes: (input.notes ?? "").trim().slice(0, MAX_NOTES_CHARS),
         assignee: oneLine(input.assignee ?? "").slice(0, MAX_ASSIGNEE_CHARS),
         due_date: cleanDate(input.dueDate),
-        status: "todo",
+        status: input.status ?? "todo",
         model,
         created_at: ts,
         updated_at: ts,
-        completed_at: null,
+        completed_at: input.status === "done" ? ts : null,
         slug: document.slug,
         document_title: document.title,
       };
       run(
         ctx.db,
-        `INSERT INTO tasks (id, document_id, version, position, title, notes, assignee, due_date, model, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        row.id, row.document_id, row.version, row.position, row.title, row.notes, row.assignee, row.due_date, row.model, actor.user.id, ts, ts,
+        `INSERT INTO tasks (id, document_id, version, position, title, notes, assignee, due_date, status, model, created_by, created_at, updated_at, completed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        row.id, row.document_id, row.version, row.position, row.title, row.notes, row.assignee, row.due_date, row.status, row.model, actor.user.id, ts, ts, row.completed_at,
       );
       added.push(publicTask(project.slug, row));
     }
+    if (added.length) projectChanged(ctx, project.id);
     return added;
   });
 }
@@ -212,9 +218,11 @@ function loadTask(ctx: Ctx, actor: Actor, projectSlug: string, id: string) {
   const { project } = loadProject(ctx, actor, projectSlug, "editor");
   const task = one<TaskRow>(
     ctx.db,
-    "SELECT t.*, d.slug, d.title AS document_title FROM tasks t JOIN documents d ON d.id = t.document_id WHERE t.id = ? AND d.project_id = ?",
+    `SELECT t.*, d.slug, d.title AS document_title FROM tasks t JOIN documents d ON d.id = t.document_id
+     WHERE t.id = ? AND d.project_id = ? AND ${draftVisibleSql("d")}`,
     id,
     project.id,
+    ...draftParams(actor),
   );
   if (!task) throw notFound("Task");
   return { project, task };
@@ -239,12 +247,14 @@ export function updateTask(ctx: Ctx, actor: Actor, projectSlug: string, id: stri
     "UPDATE tasks SET title = ?, notes = ?, assignee = ?, due_date = ?, status = ?, updated_at = ?, completed_at = ? WHERE id = ?",
     next.title, next.notes, next.assignee, next.due_date, next.status, next.updated_at, next.completed_at, id,
   );
+  projectChanged(ctx, project.id);
   return publicTask(project.slug, next);
 }
 
 export function deleteTask(ctx: Ctx, actor: Actor, projectSlug: string, id: string): void {
-  const { task } = loadTask(ctx, actor, projectSlug, id);
+  const { project, task } = loadTask(ctx, actor, projectSlug, id);
   run(ctx.db, "DELETE FROM tasks WHERE id = ?", task.id);
+  projectChanged(ctx, project.id);
 }
 
 /** Deletes every task of one document, or of the project: the ones listTasks shows, so not those of trashed documents. */
@@ -254,12 +264,18 @@ export function deleteAllTasks(ctx: Ctx, actor: Actor, projectSlug: string, slug
   return transaction(ctx.db, () => {
     const ids = document
       ? [document.id]
-      : all<{ id: string }>(ctx.db, "SELECT id FROM documents WHERE project_id = ? AND deleted_at IS NULL", project.id).map((d) => d.id);
+      : all<{ id: string }>(
+          ctx.db,
+          `SELECT d.id FROM documents d WHERE d.project_id = ? AND d.deleted_at IS NULL AND ${draftVisibleSql("d")}`,
+          project.id,
+          ...draftParams(actor),
+        ).map((d) => d.id);
     // A model still at work would go on adding to the emptied list.
     if (ids.some((id) => running.has(id))) throw conflict("Tasks are still being found. Delete them once that has finished");
     let deleted = 0;
     for (const id of ids) deleted += Number(run(ctx.db, "DELETE FROM tasks WHERE document_id = ?", id).changes);
     if (deleted) audit(ctx, actor, "tasks.delete_all", document ? "document" : "project", document?.id ?? project.id, { deleted });
+    projectChanged(ctx, project.id);
     return deleted;
   });
 }
@@ -275,49 +291,81 @@ const Found = z.object({
       title: z.string(),
       notes: z.string().nullish(),
       assignee: z.string().nullish(),
+      status: z.string().nullish(),
       due: z.string().nullish(),
     }),
   ),
 });
 
-/** A model's date is kept only if it is one; a wrong format shouldn't lose the task. */
-function dateOrNull(value: string | null | undefined): string | null {
+/**
+ * A model's date is kept only if it is one; a wrong format shouldn't lose the task. Small
+ * models also work a date out of "on Friday", so its day of the month must be in the content.
+ */
+function dateFrom(content: string, value: string | null | undefined): string | null {
   try {
-    return cleanDate(value?.trim());
+    const date = cleanDate(value?.trim());
+    return date && new RegExp(`(?<!\\d)0?${Number(date.slice(8))}(?!\\d)`).test(content) ? date : null;
   } catch {
     return null;
   }
 }
 
 const NOBODY = /^(nobody|no one|none|n\/a|unknown|unassigned|unclear|not specified|tbd)$/i;
+const words = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{N}]{2,}/gu) ?? [];
 
-/** Small models fill in a made-up "Team" or "Nobody": keep only names the document has. */
-function namedIn(content: string, value: string | null | undefined): string {
+/**
+ * Who a model's assignee is, or "" when it made one up. Small models fill in "Team" or pick
+ * someone off the list of people, so a name counts only when the content backs it: the name
+ * is written in it, or it is one of the project's people and the content has part of their
+ * name ("Mira" for Mira Khan). A person on the list gets their full name, so one person's
+ * tasks read the same in every document.
+ */
+function assigneeFrom(content: string, people: string[], value: string | null | undefined): string {
   const name = oneLine(value ?? "");
-  return name && !NOBODY.test(name) && content.toLowerCase().includes(name.toLowerCase()) ? name : "";
+  if (!name || NOBODY.test(name)) return "";
+  const said = new Set(words(content));
+  const given = words(name);
+  const matches = people.filter((p) => {
+    const parts = words(p);
+    return given.length > 0 && given.every((g) => parts.includes(g)) && parts.some((w) => said.has(w));
+  });
+  if (matches.length === 1) return matches[0]!;
+  return content.toLowerCase().includes(name.toLowerCase()) ? name : "";
+}
+
+/** A model's word for where a task stands; anything unclear is still to do. */
+function statusFrom(value: string | null | undefined): TaskStatus {
+  const s = (value ?? "").toLowerCase().replace(/[^a-z]/g, "");
+  if (/^(done|complete|completed|finished)$/.test(s)) return "done";
+  if (/^(doing|inprogress|started|underway|ongoing)$/.test(s)) return "doing";
+  return "todo";
+}
+
+/** The project's members by name: the people a task can be given to. */
+function peopleIn(ctx: Ctx, projectId: string): string[] {
+  return all<{ name: string }>(
+    ctx.db,
+    "SELECT u.name FROM project_members m JOIN users u ON u.id = m.user_id WHERE m.project_id = ? AND u.disabled = 0 ORDER BY u.name LIMIT 50",
+    projectId,
+  ).map((u) => u.name);
 }
 
 /**
  * Finds a document's tasks in the background with the engine (and, for Claude, the model) the person picked. Returns at
  * once; progress shows in their notifications and on the Tasks tab. Tasks are saved after
- * each section, so a long document on a slow model keeps what it found if it is cut short.
+ * each section, so a long document on a slow model keeps what it found if it fails or is stopped.
  */
 export async function generateTasks(ctx: Ctx, actor: Actor, projectSlug: string, slug: string, choice: "claude" | "local", model?: string): Promise<void> {
-  const { document } = loadForTasks(ctx, actor, projectSlug, slug);
-  const engine = await engineForRun(ctx, actor, choice, model);
+  const { project, document } = loadForTasks(ctx, actor, projectSlug, slug);
+  const chosen = await engineForRun(ctx, actor, choice, model);
   if (running.has(document.id)) throw conflict(`Tasks are already being found by ${running.get(document.id)}`);
   const v = one<VersionRow>(ctx.db, "SELECT * FROM document_versions WHERE document_id = ? AND version = ?", document.id, document.latest_version)!;
-  const label = engineLabel(ctx, engine);
+  const label = engineLabel(ctx, chosen);
   audit(ctx, actor, "document.tasks", "document", document.id, { version: v.version, engine: label });
-  const t = track(actor.user.id, {
-    kind: "tasks",
-    title: document.title,
-    ref: formatRef(projectSlug, slug),
-    project: projectSlug,
-    slug,
-    message: "Reading the file",
-  });
+  const t = track(ctx, actor.user.id, { kind: "tasks", title: document.title, project: projectSlug, slug, message: "Reading the file" });
+  const engine: Engine = { ...chosen, signal: t.signal };
   running.set(document.id, engine.kind === "claude" ? `${actor.user.name}'s Claude` : "the local model");
+  projectChanged(ctx, project.id);
   let added = 0;
   const count = () => `${added} task${added === 1 ? "" : "s"} added`;
   void (async () => {
@@ -326,11 +374,13 @@ export async function generateTasks(ctx: Ctx, actor: Actor, projectSlug: string,
     if (!text.trim() && !shows) throw new Error("There is no readable text in this file to find tasks in");
     const parts = text.trim() ? sections(text, sectionChars(engine), Infinity) : [""];
     const read = parts.slice(0, MAX_PARTS);
+    const people = peopleIn(ctx, project.id);
     for (const [i, part] of read.entries()) {
       t.step(read.length > 1 ? `Finding tasks, part ${i + 1} of ${read.length}` : "Finding tasks");
       const known = listTasks(ctx, actor, projectSlug, { document: slug }).tasks.map((x) => x.title);
       const found = await findTasks(ctx, engine, {
         about: [`File name: "${f.name}"`, `Title: "${document.title}"`, shows ? `What it shows: ${shows}` : ""].filter(Boolean).join("\n"),
+        people,
         part,
         position: read.length > 1 ? `This is part ${i + 1} of ${parts.length} of the document.` : "",
         known,
@@ -340,30 +390,53 @@ export async function generateTasks(ctx: Ctx, actor: Actor, projectSlug: string,
     const left = parts.length - read.length;
     t.done(`${added ? count() : "No new tasks found"}${left ? `. Only the first ${read.length} of ${parts.length} parts were read` : ""}`);
   })()
-    .catch((err: Error) => t.fail(added ? `Stopped early with ${count()}: ${err.message}` : err.message))
-    .finally(() => running.delete(document.id));
+    .catch((err: Error) => {
+      if (err instanceof StoppedError) t.fail(added ? `Stopped with ${count()}` : "Stopped");
+      else t.fail(added ? `Stopped early with ${count()}: ${err.message}` : err.message);
+    })
+    .finally(() => {
+      running.delete(document.id);
+      projectChanged(ctx, project.id);
+    });
 }
 
-async function findTasks(ctx: Ctx, engine: Engine, q: { about: string; part: string; position: string; known: string[] }): Promise<TaskInput[]> {
-  const known = q.known.map((k) => `- ${k}`).join("\n").slice(-KNOWN_CHARS);
-  const prompt = [
-    q.about,
-    q.position,
-    q.part ? `<content>\n${q.part}\n</content>` : "",
-    known ? `Already on the list, don't repeat these or reword them:\n<known>\n${known}\n</known>` : "",
-    `List the tasks this content calls for: action items, to-dos, things someone is asked or has agreed to do, deadlines to meet, and steps still to be carried out. Leave out work already finished and general facts. If there are none, return an empty list; don't invent any.
+/**
+ * What every writer of tasks is asked for (the local model, Claude). Assignee and status are
+ * judged from what the content says, and the checks in findTasks drop what it doesn't back.
+ */
+const TASK_GUIDE = `List the tasks this content calls for: action items, to-dos, things someone is asked or has agreed to do, deadlines to meet, and steps to be carried out. Leave out general facts, background, past events that were never something to do, and decisions that leave nothing to do. If there are none, return an empty list; don't invent any.
+
 Return a JSON object {"tasks": [...]}, where each task has:
 "title": what to do, starting with a verb, at most 100 characters.
 "notes": one sentence of context from the content, or "".
-"assignee": the person or team named as responsible, or "".
-"due": the due date as YYYY-MM-DD, only if the content gives a full date, or "".`,
+"assignee": who is to do it. Give the person or team the content names as responsible. Where it doesn't say so outright, work it out from the content when that is clear: who offered or was asked, who owns the area the task falls under, or who "I" is when the content says who wrote it. If that is one of the project's people listed above, give their name as listed. If the content doesn't show who is responsible, give "": don't guess, and don't pick someone only because they are listed.
+"status": where the task stands according to the content. "done" if it says the task has been completed (a ticked box, struck through, "done", "sent on Friday"); "doing" if it says the work has started or is under way; otherwise "todo".
+"due": the date this task is due as YYYY-MM-DD, only if the content writes that date out in full, or "". Don't work one out from a weekday or from words like "next week", and don't use the date something was finished.`;
+
+async function findTasks(ctx: Ctx, engine: Engine, q: { about: string; people: string[]; part: string; position: string; known: string[] }): Promise<TaskInput[]> {
+  const known = q.known.map((k) => `- ${k}`).join("\n").slice(-KNOWN_CHARS);
+  const prompt = [
+    q.about,
+    q.people.length ? `People in this project: ${q.people.join(", ")}` : "",
+    q.position,
+    q.part ? `<content>\n${q.part}\n</content>` : "",
+    known ? `Already on the list, don't repeat these or reword them:\n<known>\n${known}\n</known>` : "",
+    TASK_GUIDE,
   ]
     .filter(Boolean)
     .join("\n\n");
   const { tasks } = await chatJson(ctx, engine, { system: SYSTEM, prompt, maxTokens: 1_500 }, Found);
+  // Not the list of people: a name must come from the document to count.
+  const content = `${q.about}\n${oneLine(q.part)}`;
   return tasks
     .filter((x) => x.title.trim())
-    .map((x) => ({ title: x.title, notes: x.notes ?? "", assignee: namedIn(`${q.about}\n${oneLine(q.part)}`, x.assignee), dueDate: dateOrNull(x.due) }));
+    .map((x) => ({
+      title: x.title.trim().replace(/^\p{Ll}/u, (c) => c.toUpperCase()),
+      notes: x.notes ?? "",
+      assignee: assigneeFrom(content, q.people, x.assignee),
+      dueDate: dateFrom(q.part, x.due),
+      status: statusFrom(x.status),
+    }));
 }
 
 // ------------------------------------------------------------------------ export

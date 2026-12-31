@@ -53,3 +53,10 @@ export function networkReason(err: unknown): string {
 
 /** A failure worth retrying later (a server is down or busy), as opposed to a bad file. */
 export class TransientError extends Error {}
+
+/** The person stopped the job this work belonged to: not a failure, and nothing to record as one. */
+export class StoppedError extends Error {
+  constructor() {
+    super("Stopped");
+  }
+}

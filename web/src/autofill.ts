@@ -21,12 +21,15 @@ export interface AutofillInput {
 
 /**
  * Asks the server to fill in the new-document form, then polls the job: a local model can
- * take minutes. `apply` receives the suggestion once, when it arrives.
+ * take minutes. `apply` receives the suggestion once, when it arrives. `model` is a Claude
+ * model picked for this form in place of the person's default; null means the default.
  */
 export function useAutofill(engines: Engines | undefined, apply: (s: Suggestion) => void) {
   const available: EngineChoice[] = [...(engines?.claude ? (["claude"] as const) : []), ...(engines?.local ? (["local"] as const) : [])];
   const [engine, setEngine] = useState<EngineChoice | null>(null);
   const chosen = engine && available.includes(engine) ? engine : (available[0] ?? null);
+  const [picked, setModel] = useState<string | null>(null);
+  const model = chosen === "claude" ? picked : null;
   const [jobId, setJobId] = useState<string | null>(null);
   const [startError, setStartError] = useState<Error | null>(null);
   const applied = useRef<string | null>(null);
@@ -50,7 +53,7 @@ export function useAutofill(engines: Engines | undefined, apply: (s: Suggestion)
     if (!chosen) return;
     setStartError(null);
     try {
-      const { id } = await api.post<{ id: string }>("/suggestions", { ...input, engine: chosen });
+      const { id } = await api.post<{ id: string }>("/suggestions", { ...input, engine: chosen, ...(model ? { model } : {}) });
       setJobId(id);
     } catch (err) {
       setStartError(err instanceof Error ? err : new ApiError(0, "error", String(err)));
@@ -61,6 +64,8 @@ export function useAutofill(engines: Engines | undefined, apply: (s: Suggestion)
     available,
     engine: chosen,
     setEngine,
+    model,
+    setModel,
     start,
     running: jobId !== null && (!data || data.state === "running"),
     step: data?.state === "running" ? data.step : null,

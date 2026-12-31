@@ -212,14 +212,27 @@ Regenerating keeps the earlier ones: step through them under the summary and cho
 filled in from its content (only fields you left empty). Images and recordings take longer, so they have a **Fill in
 from file** button instead, or **Save as draft and fill in**: the document is saved as a **draft**, the form closes,
 and the work continues in the background while you do something else. A notification in the corner of the screen
-follows its progress and links to the draft when it's ready; check what was filled in, then **Publish**. Drafts are
-visible to everyone in the project, marked Draft. Notifications live in memory, so a restart clears them; the
-drafts themselves and their summaries are saved.
+follows its progress and links to the draft when it's ready; check what was filled in, then **Publish**. A draft is
+private: only you and admins can find or open it until you publish it, and publishing can't be undone. With a
+Claude key, the menu beside the button picks who fills in the form: your default model, one of the models you
+ticked for the run menu in Settings, or the local model.
+
+**Notifications and stopping.** Every background job you start (a draft being filled in, a summary, a task run)
+shows a notification with a **Stop** button. Stopping drops the model request at once; what the job had already
+saved, such as tasks found so far, stays. Notifications are stored, so they are still there after a restart, and a
+job the restart cut short is shown as failed so you can start it again.
+
+**Live updates.** Open pages follow changes as they happen: documents, tags, tasks, comments, summaries and
+extracted text refresh when you, someone else, an assistant or a background job changes them. The browser holds
+one event stream (`GET /api/events`) that says only which project changed; a reverse proxy in front of the app must
+not buffer that response.
 
 ### Tasks
 
-**Generate tasks** on a document finds what it asks people to do: action items, commitments and deadlines, with the
-person and due date when the document names them. It uses your Claude API key or the local model (the same setup as
+**Generate tasks** on a document finds what it asks people to do: action items, commitments and deadlines. Each
+task gets the person responsible when the document names them or clearly points to them (a first name is matched
+to the project member it belongs to), a status (to do, in progress or done) from what the document says about it,
+and a due date when the document gives one. Names and dates the document doesn't back are left empty. It uses your Claude API key or the local model (the same setup as
 summaries), and runs in the background with a notification. Recordings are read from their transcript, and images
 from a description of what they show. Generating again only adds what is missing: tasks you edited, finished or
 wrote yourself stay as they are.
@@ -317,7 +330,7 @@ token gives search and read access only. Requests that carry an `Origin` header 
 | `search_documents` | Full-text search with project, tag and type filters; matches are marked «like this». With semantic search on, also returns related documents, flagged `relatedByMeaning` |
 | `get_document` | Content and metadata by reference (`project/slug` or `project/slug@v3`). For PDFs, Office files, images and recordings, the text read from them, with `contentSource` saying how; and the document's summary and visual description, if it has them |
 | `list_tasks` | Tasks of a project or one document, by status, each with a link |
-| `add_tasks` | Add the tasks an assistant found in a document; ones already listed are skipped |
+| `add_tasks` | Add the tasks an assistant found in a document, each with an assignee, status and due date where the document gives them; ones already listed are skipped |
 | `update_task` | Change a task's status, title, notes, assignee or due date |
 | `tag_document` | Add and remove tags |
 | `comment_on_document` | Reply in a document's discussion (`get_document` returns the latest 50 comments) |
@@ -433,8 +446,9 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `DELETE projects/:p/tasks?document` | Editors: delete all of a document's tasks, or without `document` the whole project's; returns `{ deleted }` |
 | `POST projects/:p/documents/:a/tasks` | Editors: add a task `{ title, notes?, assignee?, dueDate? }` |
 | `POST projects/:p/documents/:a/tasks/generate` | Editors: `{ engine: "claude" \| "local", model? }`; finds tasks in the background (202) |
-| `POST suggestions` · `GET suggestions/:id` | `{ upload \| content, filename?, project, engine }`: start suggesting a title, description and tags for a file, then poll for the result. Only the person who started it can read it |
-| `GET activity` · `DELETE activity/:id` | Your background work (summaries, drafts being filled in) and its progress, for the last day |
+| `POST suggestions` · `GET suggestions/:id` | `{ upload \| content, filename?, project, engine, model? }`: start suggesting a title, description and tags for a file, then poll for the result. Only the person who started it can read it |
+| `GET activity` · `DELETE activity/:id` · `POST activity/:id/stop` | Your background work (summaries, drafts being filled in, task runs) and its progress, for the last day; dismiss a finished job, or stop a running one |
+| `GET events` | Server-sent events for live updates: `{"project": slug}` when something you can see in a project changed, `{"activity": true}` when one of your jobs moved |
 | `GET projects/:p/documents/:a/preview?v=N` | `{ url, version, expiresAt }`: a one-hour signed link to the rendered preview |
 | `PUT/POST projects/:p/documents/:a/tags` · `DELETE …/tags/:tag` | Replace / add / remove tags |
 | `GET/POST projects/:p/documents/:a/shares` · `DELETE …/shares/:id` | Editors: share links `{ version?: number \| null, expiresInDays?: number \| null }` / turn one off |
@@ -444,11 +458,12 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET tags?prefix=` · `PATCH/DELETE tags/:tag` | Tag vocabulary with counts / admin rename (merges) or delete |
 | `GET types` | Document types and default MIME types |
 
-**Save body:** `{ content, encoding?: "utf8"|"base64", title?, type?, description?, sourceUrl?, tags?, mimeType?, filename?, message?, draft?, autofill? }`,
+**Save body:** `{ content, encoding?: "utf8"|"base64", title?, type?, description?, sourceUrl?, tags?, mimeType?, filename?, message?, draft?, autofill?, autofillModel? }`,
 with either `content` (up to 25 MiB, base64 for binary) or `upload`: the id from `POST uploads`, for files of any size
 up to `MAX_DOCUMENT_BYTES`. Only the user who uploaded a file can save it, once, within a day. With `autofill:
 "claude" | "local"` (and usually `draft: true`), the empty title, description and tags are filled in from the file
-in the background, and the document is summarized.
+in the background, and the document is summarized; `autofillModel` runs that on a Claude model other than your default.
+A draft is visible only to its author and admins until `PATCH … { draft: false }` publishes it.
 
 **Search** uses SQLite FTS5 over title, description and the latest version's text (for binary files, the text read
 from them). Each word is matched as a

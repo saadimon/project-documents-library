@@ -84,7 +84,8 @@ export interface Activity {
   ref: string;
   project: string;
   slug: string;
-  state: "running" | "done" | "failed";
+  /** stopped: the person stopped it; what it had saved by then stays. */
+  state: "running" | "done" | "failed" | "stopped";
   message: string;
   startedAt: string;
   finishedAt: string | null;
@@ -304,6 +305,8 @@ export interface SaveBody {
   draft?: boolean;
   /** With draft: who fills in what was left empty, in the background. */
   autofill?: EngineChoice;
+  /** With autofill "claude": a model other than the person's default. */
+  autofillModel?: string;
   title?: string;
   slug?: string;
   type?: DocumentType;

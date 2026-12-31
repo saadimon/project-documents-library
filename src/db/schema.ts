@@ -380,4 +380,22 @@ export const migrations: string[] = [
   `
   ALTER TABLE claude_keys ADD COLUMN menu_models TEXT NOT NULL DEFAULT '[]';
   `,
+
+  // 12: People's background jobs (drafts being filled in, summaries, task runs), so their
+  // notifications outlive a restart. Only the newest few per person are kept.
+  `
+  CREATE TABLE activity (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL,           -- draft | summary | tasks
+    title       TEXT NOT NULL,           -- the document's, when the job started or finished
+    project     TEXT NOT NULL,           -- slugs, which never change
+    slug        TEXT NOT NULL,
+    state       TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed', 'stopped')),
+    message     TEXT NOT NULL,           -- what it is doing now, or how it ended
+    started_at  TEXT NOT NULL,
+    finished_at TEXT
+  );
+  CREATE INDEX activity_user ON activity(user_id, started_at);
+  `,
 ];

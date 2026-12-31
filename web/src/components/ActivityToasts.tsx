@@ -8,8 +8,8 @@ const VISIBLE = 4;
 
 /**
  * Notifications for background work the person started: drafts being filled in, summaries
- * being written, tasks being found. They follow the person around the app, and finished ones stay until dismissed,
- * so nothing that finished while they were elsewhere goes unnoticed.
+ * being written, tasks being found. They follow the person around the app, a running one can be stopped,
+ * and finished ones stay until dismissed, so nothing that finished while they were elsewhere goes unnoticed.
  */
 export function ActivityToasts() {
   const qc = useQueryClient();
@@ -17,6 +17,10 @@ export function ActivityToasts() {
     queryKey: ["activity"],
     queryFn: async () => (await api.get<{ activity: Activity[] }>("/activity")).activity,
     refetchInterval: (q) => (q.state.data?.some((a) => a.state === "running") ? 3000 : 30_000),
+  });
+  const stop = useMutation({
+    mutationFn: (id: string) => api.post(`/activity/${id}/stop`),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["activity"] }),
   });
   const dismiss = useMutation({
     mutationFn: (id: string) => api.delete(`/activity/${id}`),
@@ -42,7 +46,7 @@ export function ActivityToasts() {
       {shown.map((a) => (
         <div key={a.id} className={`toast toast-${a.state}`} role="status">
           <span className={a.state === "running" ? "spinner" : "toast-icon"} aria-hidden>
-            {a.state === "done" ? "✓" : a.state === "failed" ? "!" : null}
+            {a.state === "done" ? "✓" : a.state === "failed" ? "!" : a.state === "stopped" ? "■" : null}
           </span>
           <div className="toast-body">
             <div className="toast-title">
@@ -53,7 +57,11 @@ export function ActivityToasts() {
             </div>
             <div className="toast-message">{a.state === "running" ? `${a.message}…` : a.message}</div>
           </div>
-          {a.state !== "running" && (
+          {a.state === "running" ? (
+            <button type="button" className="toast-stop" disabled={stop.isPending && stop.variables === a.id} onClick={() => stop.mutate(a.id)}>
+              Stop
+            </button>
+          ) : (
             <button type="button" className="toast-close" aria-label="Dismiss" onClick={() => dismiss.mutate(a.id)}>
               ×
             </button>

@@ -1,10 +1,12 @@
 import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import { DOCUMENT_TYPES } from "../../lib/document-types.js";
 import * as documents from "../../services/documents.js";
 import type { Ctx } from "../../services/context.js";
 import { searchDocuments } from "../../services/search.js";
-import { dismissActivity, listActivity } from "../../services/activity.js";
+import { dismissActivity, listActivity, stopActivity } from "../../services/activity.js";
+import { subscribe } from "../../services/live.js";
 import { getSuggestion, startSuggestion } from "../../services/suggest.js";
 import { createUpload } from "../../services/uploads.js";
 import * as tags from "../../services/tags.js";
@@ -36,19 +38,53 @@ export function workspaceRoutes(ctx: Ctx) {
         mimeType: z.string().max(255).optional(),
         project: z.string().max(100).optional(),
         engine: z.enum(["claude", "local"]),
+        model: z.string().trim().min(1).max(100).optional(),
       }),
     );
-    return c.json(startSuggestion(ctx, actorOf(c), input), 202);
+    return c.json(await startSuggestion(ctx, actorOf(c), input), 202);
   });
 
   app.get("/suggestions/:id", (c) => c.json(getSuggestion(ctx, actorOf(c), c.req.param("id"))));
 
   /** The person's background jobs (drafts being filled in, summaries), for notifications. */
-  app.get("/activity", (c) => c.json({ activity: listActivity(actorOf(c)) }));
+  app.get("/activity", (c) => c.json({ activity: listActivity(ctx, actorOf(c)) }));
+
+  /** Stops one of the person's running jobs; what it had already saved stays. */
+  app.post("/activity/:id/stop", (c) => {
+    stopActivity(ctx, actorOf(c), c.req.param("id"));
+    return c.body(null, 204);
+  });
 
   app.delete("/activity/:id", (c) => {
-    dismissActivity(actorOf(c), c.req.param("id"));
+    dismissActivity(ctx, actorOf(c), c.req.param("id"));
     return c.body(null, 204);
+  });
+
+  /**
+   * Live updates, as server-sent events: `{"project": slug}` when something the person can see
+   * in a project changed, `{"activity": true}` when one of their own jobs moved. The page then
+   * fetches what it shows again. Each stream ends after a quarter of an hour and the browser
+   * reconnects, so a stream never outlives a sign-out or a lost role by much.
+   */
+  app.get("/events", (c) => {
+    const actor = actorOf(c);
+    return streamSSE(c, async (stream) => {
+      const off = subscribe(
+        actor,
+        (event) => void stream.writeSSE({ data: JSON.stringify(event) }).catch(() => {}),
+        () => void stream.close(),
+      );
+      stream.onAbort(off);
+      try {
+        // A comment line every 25 seconds keeps proxies from closing an idle connection.
+        for (let i = 0; i < 36 && !stream.aborted && !stream.closed; i++) {
+          await stream.sleep(25_000);
+          await stream.write(": keep-alive\n\n");
+        }
+      } finally {
+        off();
+      }
+    });
   });
 
   app.get("/search", async (c) => c.json(await searchDocuments(ctx, actorOf(c), toFilters(query(c, searchQuery)))));

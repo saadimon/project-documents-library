@@ -4,7 +4,7 @@ import { badRequest } from "../lib/errors.js";
 import { formatRef, normalizeTags } from "../lib/names.js";
 import type { DocumentRow } from "./documents.js";
 import type { Actor, Ctx } from "./context.js";
-import { loadProject, VISIBLE_SQL, visibleParams } from "./projects.js";
+import { draftParams, draftVisibleSql, loadProject, VISIBLE_SQL, visibleParams } from "./projects.js";
 import { tagsOf } from "./tags.js";
 import { embed, embeddingsEnabled, minSimilarity, vectorSearch } from "./embeddings.js";
 import { indexText } from "./text.js";
@@ -107,8 +107,8 @@ export function toFtsQuery(q: string): string | null {
  * semantic search both use exactly these, so neither can surface what the other hides.
  */
 function filterConditions(ctx: Ctx, actor: Actor, f: SearchFilters): { where: string[]; params: Param[] } {
-  const where: string[] = [VISIBLE_SQL];
-  const params: Param[] = [...visibleParams(actor)];
+  const where: string[] = [VISIBLE_SQL, draftVisibleSql("a")];
+  const params: Param[] = [...visibleParams(actor), ...draftParams(actor)];
 
   if (f.deleted) {
     if (!f.project) throw badRequest("Listing deleted documents needs a project");

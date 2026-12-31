@@ -5,7 +5,7 @@ import { notFound } from "../lib/errors.js";
 import { normalizeTag, normalizeTags } from "../lib/names.js";
 import { audit } from "./audit.js";
 import type { Actor, Ctx } from "./context.js";
-import { VISIBLE_SQL, visibleParams } from "./projects.js";
+import { VISIBLE_SQL, draftParams, draftVisibleSql, visibleParams } from "./projects.js";
 import { requireAdmin, requireWritable } from "./users.js";
 
 function tagId(ctx: Ctx, name: string): string {
@@ -68,9 +68,10 @@ export function listTags(ctx: Ctx, actor: Actor, opts: { prefix?: string | undef
      JOIN document_tags at ON at.tag_id = t.id
      JOIN documents a ON a.id = at.document_id AND a.deleted_at IS NULL
      JOIN projects p ON p.id = a.project_id
-     WHERE ${VISIBLE_SQL} AND (? IS NULL OR t.name LIKE ? ESCAPE '\\')
+     WHERE ${VISIBLE_SQL} AND ${draftVisibleSql("a")} AND (? IS NULL OR t.name LIKE ? ESCAPE '\\')
      GROUP BY t.id ORDER BY count DESC, t.name`,
     ...visibleParams(actor),
+    ...draftParams(actor),
     opts.prefix ?? null,
     opts.prefix ? `${opts.prefix.replace(/[\\%_]/g, "\\$&")}%` : null,
   );

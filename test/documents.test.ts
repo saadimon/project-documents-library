@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { subscribe, type LiveEvent } from "../src/services/live.js";
 import { addUser, Client, makeApp, setupAdmin } from "./helpers.js";
 
 let env: ReturnType<typeof makeApp>;
@@ -31,6 +32,16 @@ describe("projects", () => {
     expect((await bob.get("/api/projects/secret")).status).toBe(404);
     expect((await bob.get("/api/projects/open")).body.project.access).toBe("viewer");
     expect((await bob.put("/api/projects/open/documents/x", { content: "hi" })).status).toBe(403);
+
+    // Live updates say which project changed, and only to people who can see it.
+    const heard: LiveEvent[] = [];
+    const row = env.ctx.db.prepare("SELECT * FROM users WHERE id = ?").get(bobUser.id) as any;
+    const off = subscribe({ user: row, via: "session", readOnly: false }, (e) => heard.push(e));
+    await admin.put("/api/projects/secret/documents/plan", { content: "hush", title: "Plan" });
+    await admin.put("/api/projects/open/documents/menu", { content: "soup", title: "Menu" });
+    await new Promise((r) => setTimeout(r, 300));
+    off();
+    expect(heard).toEqual([{ project: "open" }]);
 
     await admin.put(`/api/projects/secret/members/${bobUser.id}`, { role: "editor" });
     expect((await bob.get("/api/projects/secret")).body.project.access).toBe("editor");

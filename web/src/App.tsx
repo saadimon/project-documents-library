@@ -4,6 +4,7 @@ import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigat
 import { api } from "./api";
 import { ActivityToasts } from "./components/ActivityToasts";
 import { Button, Spinner } from "./components/ui";
+import { useLiveUpdates } from "./live";
 import { useAuthStatus, useMe } from "./queries";
 import { AdminPage } from "./pages/Admin";
 import { DocumentPage } from "./pages/Document";
@@ -54,6 +55,7 @@ function Layout() {
   const { data: me } = useMe();
   const qc = useQueryClient();
   const navigate = useNavigate();
+  useLiveUpdates();
   const logout = useMutation({
     mutationFn: () => api.post("/auth/logout"),
     onSettled: () => {

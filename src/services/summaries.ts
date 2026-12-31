@@ -1,7 +1,7 @@
 import { now, transaction } from "../db/index.js";
 import { all, one, run } from "../db/query.js";
 import { TEXTUAL_SQL, extractionFor, isTextual, type DocumentType } from "../lib/document-types.js";
-import { TransientError, startWorker, type Worker } from "../lib/background.js";
+import { StoppedError, TransientError, startWorker, type Worker } from "../lib/background.js";
 import { conflict, notFound } from "../lib/errors.js";
 import { formatRef, parseRef } from "../lib/names.js";
 import { track } from "./activity.js";
@@ -11,8 +11,9 @@ import type { Actor, Ctx } from "./context.js";
 import { loadDocument, type VersionRow } from "./documents.js";
 import { canExtract, mimeCondition } from "./extract.js";
 import { clock, imageInput, videoFrames, type Frame } from "./frames.js";
+import { fileChanged } from "./live.js";
 import { chat, engineLabel, plainText, sectionChars, type Engine, type Image } from "./llm.js";
-import { VISIBLE_SQL, visibleParams } from "./projects.js";
+import { VISIBLE_SQL, draftParams, draftVisibleSql, visibleParams } from "./projects.js";
 import { reindexFile } from "./search.js";
 import { documentText, extractedRow, summaryRow, type SummaryRow } from "./text.js";
 
@@ -188,6 +189,7 @@ function setCurrent(ctx: Ctx, hash: string, row: SummaryRow) {
     hash, row.status, row.summary, row.description, row.model, row.error, row.created_at, row.version_id,
   );
   reindexFile(ctx, hash);
+  fileChanged(ctx, hash);
 }
 
 /** Stores an image description written while filling in the upload form, so it isn't made twice. */
@@ -237,22 +239,25 @@ export const fileInfo = (r: { blob_hash: string; mime_type: string; type: Docume
 
 async function runOne(ctx: Ctx, engine: Engine, f: FileInfo, by: string, keepOnFailure: boolean): Promise<void> {
   running.set(f.hash, by);
+  fileChanged(ctx, f.hash);
   try {
     store(ctx, f.hash, { status: "done", ...(await generate(ctx, engine, f)), error: null });
     failures.delete(f.hash);
   } catch (err) {
+    if (err instanceof StoppedError) throw err; // the person stopped it: the file is left as it was
     const message = (err as Error).message.slice(0, MAX_ERROR_CHARS);
     if (keepOnFailure && summaryRow(ctx, f.hash)?.status === "done") failures.set(f.hash, message);
     else if (err instanceof TransientError && !keepOnFailure) throw err; // the queue pauses and retries
     else store(ctx, f.hash, { status: "failed", summary: "", description: "", model: engineLabel(ctx, engine), error: message });
   } finally {
     running.delete(f.hash);
+    fileChanged(ctx, f.hash);
   }
 }
 
 /**
  * Summarizes a file now, replacing any earlier summary, and says how it went. An earlier
- * summary is kept when the new attempt fails.
+ * summary is kept when the new attempt fails. Throws StoppedError if the engine's job is stopped.
  */
 export async function summarizeNow(ctx: Ctx, engine: Engine, f: FileInfo, by: string): Promise<{ ok: true } | { ok: false; error: string }> {
   if (running.has(f.hash)) return { ok: false, error: `It is already being summarized by ${running.get(f.hash)}` };
@@ -323,15 +328,14 @@ export async function requestSummary(
   const f = fileInfo({ ...v, type: document.type, title: document.title });
   const by = engine.kind === "claude" ? `${actor.user.name}'s Claude` : "the local model";
   audit(ctx, actor, "document.summarize", "document", document.id, { version: v.version, engine: engineLabel(ctx, engine) });
-  const t = track(actor.user.id, {
+  const t = track(ctx, actor.user.id, {
     kind: "summary",
     title: document.title,
-    ref: formatRef(projectSlug, slug),
     project: projectSlug,
     slug,
     message: `Writing a summary with ${engineLabel(ctx, engine)}`,
   });
-  void summarizeNow(ctx, engine, f, by)
+  void summarizeNow(ctx, { ...engine, signal: t.signal }, f, by)
     .then((r) => (r.ok ? t.done("Summary written") : t.fail(r.error)))
     .catch((err: Error) => t.fail(err.message));
   return summaryState(ctx, document.type, v.mime_type, v.blob_hash);
@@ -432,10 +436,11 @@ export async function nextForClaude(ctx: Ctx, actor: Actor, projectSlug?: string
   const editable = editableSql(actor);
   const rows = all<PendingRow>(
     ctx.db,
-    `SELECT ${PENDING_COLUMNS} ${from.sql} AND p.archived_at IS NULL AND ${VISIBLE_SQL} AND ${editable.sql}
+    `SELECT ${PENDING_COLUMNS} ${from.sql} AND p.archived_at IS NULL AND ${VISIBLE_SQL} AND ${draftVisibleSql("d")} AND ${editable.sql}
      ${projectSlug ? "AND p.slug = ?" : ""} ORDER BY d.updated_at DESC LIMIT 20`,
     ...from.params,
     ...visibleParams(actor),
+    ...draftParams(actor),
     ...editable.params,
     ...(projectSlug ? [projectSlug] : []),
   );
