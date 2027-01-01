@@ -246,7 +246,8 @@ not buffer that response.
 project's about its documents, and on the Search page ("Ask a question instead") about everything you can see.
 The documents most likely to hold the answer are found the way search finds them, so with the same access
 rules; a model (your Claude key, another provider's, or the local model) then answers from those passages alone
-and cites each document by number, with links. It says so when the documents don't hold the answer. Follow-up
+and cites each document by number, with links. It says so when the documents don't hold the answer. The tasks kept for those documents go along too
+(a project's whole list, or one document's), so it can answer what is still open, who has it and when it is due. Follow-up
 questions carry the last few turns along. Small local models sometimes cite the wrong number, so check the
 linked document before relying on an answer.
 

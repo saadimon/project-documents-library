@@ -217,7 +217,7 @@ export function Ask({ project, document, version, engines }: { project?: string;
       </form>
       <ErrorBox error={error} />
       <p className="hint">
-        Answers are written from the text of {about ? `“${about.title}”` : scope}. Conversations are saved for you alone, until you delete them.
+        Answers are written from the text of {about ? `“${about.title}”` : scope} and the task list. Conversations are saved for you alone, until you delete them.
       </p>
       {!open && earlier.length > 0 && (
         <section className="ask-saved" aria-label="Earlier conversations">

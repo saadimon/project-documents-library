@@ -89,6 +89,9 @@ it("finding tasks again keeps people's changes; only editors change them, throug
   const asked = (await ask(member, {})) as any;
   expect(refs(asked.body)).toEqual(["garden/plan"]);
   expect(prompts.at(-1)).toContain("bulbs by 31 March");
+  // The tasks of what was found go along, as the asker may see them.
+  expect(prompts.at(-1)).toContain("[done] Order bulbs");
+  expect(prompts.at(-1)).toContain("From the co-op");
   expect(prompts.at(-1)).not.toMatch(/koi budget|Twelve koi/);
   expect((await ask(member, { project: "vault" })).status).toBe(404);
   expect((await ask(member, { project: "garden", document: "koi" })).status).toBe(404);
