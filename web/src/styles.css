@@ -1762,6 +1762,63 @@ a.btn {
   text-align: right;
 }
 
+/* Asking questions of documents */
+.ask {
+  max-width: 900px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ask-question {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+.ask-answer {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ask-cite {
+  font-size: 0.85em;
+  text-decoration: none;
+}
+.ask-sources {
+  margin: 0 0 8px;
+  padding-left: 22px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.ask-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ask-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ask-saved {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.ask-saved select {
+  min-width: 0;
+  flex: 1;
+}
+.ask-writing .btn {
+  margin-left: 8px;
+}
+.ask-library {
+  margin-bottom: 16px;
+}
+.ask-library > summary {
+  cursor: pointer;
+  color: var(--accent-text);
+  margin-bottom: 12px;
+}
+
 /* A project's brief */
 .brief {
   max-width: 900px;

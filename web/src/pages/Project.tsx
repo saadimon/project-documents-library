@@ -6,13 +6,14 @@ import { DocumentList, NoMatches } from "../components/DocumentList";
 import { SaveDocumentDialog } from "../components/SaveDocumentDialog";
 import { Badge, Button, ConfirmDialog, Empty, ErrorBox, Field, PageHeader, Spinner, TagChip, Tabs } from "../components/ui";
 import { BoardCard } from "../components/Board";
+import { Ask } from "../components/Ask";
 import { Brief } from "../components/Brief";
 import { Tasks } from "../components/Tasks";
 import { pluralize, TYPE_LABELS } from "../format";
 import { invalidateDocuments, useDirectory, useMe, useMembers, useProject, useTasks } from "../queries";
 import { VisibilityFields } from "./Home";
 
-type Tab = "documents" | "brief" | "tasks" | "members" | "settings" | "trash";
+type Tab = "documents" | "brief" | "ask" | "tasks" | "members" | "settings" | "trash";
 
 /** Keeps a text input responsive while only updating the URL after typing pauses. */
 export function useDebounced<T>(value: T, ms = 250): T {
@@ -441,6 +442,7 @@ export function ProjectPage() {
         tabs={[
           { id: "documents", label: "Documents" },
           { id: "brief", label: "Brief" },
+          { id: "ask", label: "Ask", hidden: !writable },
           { id: "tasks", label: openTasks ? `Tasks (${openTasks})` : "Tasks" },
           { id: "members", label: "Members" },
           { id: "trash", label: "Trash", hidden: !canEdit },
@@ -450,6 +452,7 @@ export function ProjectPage() {
 
       <div className="tab-panel">
         {tab === "documents" && <DocumentsTab project={p} canEdit={canEdit && !p.archived} onNew={() => setAdding(true)} />}
+        {tab === "ask" && writable && <Ask project={p.slug} engines={me?.engines} />}
         {tab === "brief" && <Brief project={p.slug} canEdit={canEdit && !p.archived} engines={me?.engines} />}
         {tab === "tasks" && <Tasks project={p.slug} canEdit={canEdit && !p.archived} />}
         {tab === "members" && <MembersTab project={p} />}

@@ -222,6 +222,61 @@ async function hybridSearch(ctx: Ctx, q: string, fts: string, where: string[], p
   return { items, nextOffset: ranked.length > offset + limit ? offset + limit : null };
 }
 
+const STOP_WORDS = new Set(
+  "a an and are as at be but by can could did do does for from had has have how i if in is it its me my of on or our should so than that the their them then there these they this to was we were what when where which who whom whose why will with would you your about into over".split(" "),
+);
+
+/** The words of a question that say what it is about, for matching any of them. */
+export function questionWords(q: string): string[] {
+  const words = (q.toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).filter((w) => w.length > 2 && !STOP_WORDS.has(w));
+  return [...new Set(words)].slice(0, 16);
+}
+
+/**
+ * The documents most likely to answer a question, among those the person can see: any of the
+ * question's words may match (a question is not a list of keywords), fused with meaning when
+ * semantic search is on. `chunk` is the passage that matched by meaning, when one did.
+ */
+export async function documentsForQuestion(ctx: Ctx, actor: Actor, question: string, project: string | undefined, limit: number) {
+  const { where, params } = filterConditions(ctx, actor, { project });
+  const words = questionWords(question);
+  const keyword = words.length
+    ? all<{ id: string }>(
+        ctx.db,
+        `SELECT a.id FROM documents a JOIN projects p ON p.id = a.project_id JOIN documents_fts f ON f.document_id = a.id
+         WHERE ${[...where, "documents_fts MATCH ?"].join(" AND ")} ORDER BY bm25(documents_fts, 10.0, 4.0, 1.0), a.updated_at DESC LIMIT ?`,
+        ...params,
+        words.map((w) => `"${w}"*`).join(" OR "),
+        FUSION_DEPTH,
+      )
+    : [];
+  let semantic: ReturnType<typeof vectorSearch> = [];
+  if (embeddingsEnabled(ctx)) {
+    try {
+      const [query] = (await embed(ctx, [question], "query")) as [Float32Array];
+      semantic = vectorSearch(ctx, query, where, params, minSimilarity(ctx), FUSION_DEPTH);
+    } catch {
+      // keywords alone still find something
+    }
+  }
+  const fused = new Map<string, { score: number; chunk?: string }>();
+  keyword.forEach((k, rank) => fused.set(k.id, { score: 1 / (RRF_K + rank + 1) }));
+  semantic.forEach((h, rank) => {
+    const hit = fused.get(h.documentId) ?? { score: 0 };
+    fused.set(h.documentId, { score: hit.score + 1 / (RRF_K + rank + 1), chunk: h.text });
+  });
+  const top = [...fused.entries()].sort((x, y) => y[1].score - x[1].score).slice(0, limit);
+  if (!top.length) return [];
+  const rows = new Map(
+    all<ResultRow>(
+      ctx.db,
+      `SELECT a.*, p.slug AS project_slug FROM documents a JOIN projects p ON p.id = a.project_id WHERE a.id IN (${top.map(() => "?").join(", ")})`,
+      ...top.map(([id]) => id),
+    ).map((r) => [r.id, r]),
+  );
+  return top.map(([id, hit]) => ({ document: rows.get(id)!, chunk: hit.chunk ?? null }));
+}
+
 /** How deep each ranking goes before fusing. */
 const FUSION_DEPTH = 100;
 const RRF_K = 60;

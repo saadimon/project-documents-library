@@ -1,11 +1,13 @@
+import { Ask } from "../components/Ask";
 import { DocumentList, NoMatches } from "../components/DocumentList";
 import { Empty, PageHeader } from "../components/ui";
-import { useProjects } from "../queries";
+import { useMe, useProjects } from "../queries";
 import { FilterBar, useFilterParams } from "./Project";
 
 export function SearchPage() {
   const f = useFilterParams();
   const projects = useProjects();
+  const { data: me } = useMe();
   const project = f.params.get("project") ?? "";
   const any = Boolean(f.q || f.type || f.tags.length || project);
 
@@ -17,6 +19,12 @@ export function SearchPage() {
           narrow down.
         </p>
       </PageHeader>
+      {!me?.readOnly && (
+        <details className="ask-library">
+          <summary>Ask a question instead</summary>
+          <Ask project={project || undefined} engines={me?.engines} />
+        </details>
+      )}
       <FilterBar
         q={f.q}
         setQ={f.setQ}

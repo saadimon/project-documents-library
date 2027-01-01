@@ -71,6 +71,39 @@ it("finding tasks again keeps people's changes; only editors change them, throug
 
   const again = await generate(admin);
   expect(prompts.at(-1)).toContain("<project>");
+
+  // A question is answered only from what the asker can read: not another person's draft, nor a project they aren't in.
+  await admin.post("/api/projects", { name: "Vault" });
+  await admin.post("/api/projects/vault/documents", { slug: "fish", content: "The koi budget is 900 pounds", filename: "fish.txt" });
+  const ask = async (client: Client, input: object) => {
+    const started = await client.post("/api/ask", { question: "What is planned for the koi and the bulbs?", engine: "local", ...input });
+    if (started.status !== 202) return started;
+    for (let i = 0; i < 100; i++) {
+      const turn = await client.get(`/api/ask/turns/${started.body.turn.id}`);
+      if (turn.body.state !== "running") return { ...turn, conversation: started.body.conversation as string };
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error("the question was never answered");
+  };
+  const refs = (turn: any) => turn.sources.map((s: any) => s.ref).sort();
+  const asked = (await ask(member, {})) as any;
+  expect(refs(asked.body)).toEqual(["garden/plan"]);
+  expect(prompts.at(-1)).toContain("bulbs by 31 March");
+  expect(prompts.at(-1)).not.toMatch(/koi budget|Twelve koi/);
+  expect((await ask(member, { project: "vault" })).status).toBe(404);
+  expect((await ask(member, { project: "garden", document: "koi" })).status).toBe(404);
+  const wide = (await ask(admin, {})) as any;
+  expect(refs(wide.body)).toEqual(["garden/koi", "garden/plan", "vault/fish"]);
+  // A saved conversation is its asker's alone, and an answer is withheld once one of its documents can't be read.
+  expect((await member.get("/api/ask/conversations")).body.conversations.map((c: any) => c.id)).toEqual([asked.conversation]);
+  for (const path of [`conversations/${wide.conversation}`, `turns/${wide.body.id}`]) expect((await member.get(`/api/ask/${path}`)).status).toBe(404);
+  expect((await member.post("/api/ask", { question: "And the koi?", engine: "local", conversation: wide.conversation })).status).toBe(404);
+  expect((await member.post(`/api/ask/turns/${wide.body.id}/stop`)).status).toBe(404);
+  expect((await member.delete(`/api/ask/conversations/${wide.conversation}`)).status).toBe(404);
+  await admin.patch("/api/projects/garden", { visibility: "private" });
+  expect((await member.get(`/api/ask/conversations/${asked.conversation}`)).body.turns[0]).toMatchObject({ withheld: true, answer: "", sources: [] });
+  await admin.patch("/api/projects/garden", { visibility: "workspace" });
+  expect((await member.get(`/api/ask/conversations/${asked.conversation}`)).body.turns[0].answer).not.toBe("");
   expect(again).toHaveLength(3);
   expect(again[0]).toMatchObject({ id: bulbs!.id, status: "done", notes: "From the co-op" });
 

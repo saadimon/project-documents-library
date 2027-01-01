@@ -6,6 +6,7 @@ import * as documents from "../../services/documents.js";
 import type { Ctx } from "../../services/context.js";
 import { searchDocuments } from "../../services/search.js";
 import { dismissActivity, listActivity, stopActivity } from "../../services/activity.js";
+import * as ask from "../../services/ask.js";
 import { subscribe } from "../../services/live.js";
 import { getSuggestion, startSuggestion } from "../../services/suggest.js";
 import { createUpload } from "../../services/uploads.js";
@@ -45,6 +46,71 @@ export function workspaceRoutes(ctx: Ctx) {
   });
 
   app.get("/suggestions/:id", (c) => c.json(getSuggestion(ctx, actorOf(c), c.req.param("id"))));
+
+  /**
+   * Asks a question of one document, one project, or everything the person can see, in a new
+   * conversation or an earlier one. The answer is written in the background: watch it at
+   * GET /api/ask/turns/:id/events, or read it at GET /api/ask/turns/:id.
+   */
+  app.post("/ask", async (c) => {
+    const input = await body(
+      c,
+      z.object({
+        question: z.string().min(1).max(ask.MAX_QUESTION_CHARS),
+        conversation: z.string().max(100).optional(),
+        project: z.string().max(100).optional(),
+        document: z.string().max(100).optional(),
+        version: z.number().int().positive().optional(),
+        engine: z.string().min(1).max(40),
+        model: z.string().trim().min(1).max(100).optional(),
+      }),
+    );
+    return c.json(await ask.startAsking(ctx, actorOf(c), input), 202);
+  });
+
+  const scope = z.object({ project: z.string().max(100).optional(), document: z.string().max(100).optional() });
+  app.get("/ask/conversations", (c) => c.json({ conversations: ask.listConversations(ctx, actorOf(c), query(c, scope)) }));
+  app.get("/ask/conversations/:id", (c) => c.json(ask.getConversation(ctx, actorOf(c), c.req.param("id"))));
+  app.delete("/ask/conversations/:id", (c) => {
+    ask.deleteConversation(ctx, actorOf(c), c.req.param("id"));
+    return c.body(null, 204);
+  });
+
+  app.get("/ask/turns/:id", (c) => c.json(ask.getTurn(ctx, actorOf(c), c.req.param("id"))));
+  app.post("/ask/turns/:id/stop", (c) => {
+    ask.stopAsking(ctx, actorOf(c), c.req.param("id"));
+    return c.body(null, 204);
+  });
+
+  /** An answer as it is written: the turn so far each time there is more, then the finished turn. */
+  app.get("/ask/turns/:id/events", (c) => {
+    const actor = actorOf(c);
+    const id = c.req.param("id");
+    ask.getTurn(ctx, actor, id);
+    return streamSSE(c, async (stream) => {
+      let resolve = () => {};
+      const ended = new Promise<void>((r) => (resolve = r));
+      const send = () => {
+        const turn = ask.getTurn(ctx, actor, id);
+        // The stream closes only once the finished turn has gone out.
+        void stream
+          .writeSSE({ data: JSON.stringify(turn) })
+          .catch(() => {})
+          .then(() => turn.state !== "running" && resolve());
+      };
+      const off = ask.watchTurn(ctx, actor, id, send);
+      stream.onAbort(resolve);
+      // A local model can load for a minute before its first word; proxies close a silent connection.
+      const alive = setInterval(() => void stream.write(": keep-alive\n\n").catch(() => {}), 25_000);
+      try {
+        send();
+        await ended;
+      } finally {
+        clearInterval(alive);
+        off();
+      }
+    });
+  });
 
   /** The person's background jobs (drafts being filled in, summaries), for notifications. */
   app.get("/activity", (c) => c.json({ activity: listActivity(ctx, actorOf(c)) }));

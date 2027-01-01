@@ -36,9 +36,10 @@ import { invalidateDocuments, useDocument, useDocumentText, useComments, useCont
 import { Comments } from "../components/Comments";
 import { ShareDialog } from "../components/ShareDialog";
 import { SummaryCard } from "../components/SummaryCard";
+import { Ask } from "../components/Ask";
 import { GenerateTasksButton, Tasks } from "../components/Tasks";
 
-type Tab = "preview" | "source" | "tasks" | "history" | "diff" | "comments";
+type Tab = "preview" | "source" | "ask" | "tasks" | "history" | "diff" | "comments";
 
 const PREVIEW_NOTES: Partial<Record<DocumentType, string>> = {
   react: "Rendered in a sandbox with React 19 and Tailwind loaded from public CDNs (esm.sh, unpkg, jsDelivr).",
@@ -514,6 +515,7 @@ export function DocumentPage() {
         tabs={[
           { id: "preview", label: "Preview", hidden: !doc.previewable },
           { id: "source", label: version && !isTextual(version.mimeType) ? "Text" : "Source" },
+          { id: "ask", label: "Ask", hidden: !!me?.readOnly || doc.deleted },
           { id: "tasks", label: openTasks ? `Tasks (${openTasks})` : "Tasks" },
           { id: "history", label: `History (${list.length})` },
           { id: "diff", label: "Compare" },
@@ -543,6 +545,8 @@ export function DocumentPage() {
               onCompare={(from, to) => update({ tab: "diff", from, to })}
             />
           )
+        ) : tab === "ask" ? (
+          <Ask project={p} document={a} version={selected} engines={me?.engines} />
         ) : tab === "tasks" ? (
           <Tasks project={p} document={doc} canEdit={canEdit && !doc.deleted} engines={me?.engines} />
         ) : tab === "comments" ? (

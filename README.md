@@ -236,6 +236,21 @@ extracted text refresh when you, someone else, an assistant or a background job 
 one event stream (`GET /api/events`) that says only which project changed; a reverse proxy in front of the app must
 not buffer that response.
 
+### Asking questions
+
+**Ask** answers a question from the documents' own text: on a document's **Ask** tab about that document, on a
+project's about its documents, and on the Search page ("Ask a question instead") about everything you can see.
+The documents most likely to hold the answer are found the way search finds them, so with the same access
+rules; a model (your Claude key, another provider's, or the local model) then answers from those passages alone
+and cites each document by number, with links. It says so when the documents don't hold the answer. Follow-up
+questions carry the last few turns along. Small local models sometimes cite the wrong number, so check the
+linked document before relying on an answer.
+
+An answer appears as it is written, and **Stop** ends it early, keeping what was written. Questions and answers
+are saved as conversations that only you can see: pick an earlier one from the list above the question box to
+read it or carry on, or delete it. A saved answer is hidden again if you lose access to a document it was written
+from.
+
 ### Project brief
 
 A project's **Brief** tab holds a page on what the project is, who is in it, the names it keeps using and the
@@ -488,6 +503,9 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `POST projects/:p/documents/:a/tasks/generate` | Editors: `{ engine: "claude" \| "local" \| a provider id, model? }`; finds tasks in the background (202) |
 | `GET projects/:p/board` | Whether the server has a task board, and what the project is connected to (never the token) |
 | `POST projects/:p/board/choices` | Owners: `{ token? }`; the board projects, boards and columns the token can see |
+| `POST ask` | Ask `{ question, conversation?, project?, document?, version?, engine, model? }`; returns `{ conversation, turn }` with the answer still being written. Without `conversation` a new one starts |
+| `GET ask/turns/:id` · `GET ask/turns/:id/events` · `POST ask/turns/:id/stop` | One question's `{ state, answer, sources }`; the same as server-sent events while it is written; stop it, keeping what was written |
+| `GET ask/conversations?project=&document=` · `GET\|DELETE ask/conversations/:id` | Your saved conversations about a document, a project or (with neither) the whole library; one with its turns; delete one |
 | `GET/PUT projects/:p/brief` | The project's brief; editors save their own wording with `{ text }` (empty removes it) |
 | `POST projects/:p/brief/generate` | Editors: write the brief in the background with `{ engine, model? }` |
 | `PUT/DELETE projects/:p/board` | Owners: connect `{ token?, project, board, columns: { todo, doing, done, deferred? } }` / disconnect |

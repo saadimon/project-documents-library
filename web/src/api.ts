@@ -275,6 +275,39 @@ export interface Task {
   ticket: { key: string; url: string | null } | null;
 }
 
+/** A document an answer was written from; `n` is the number it is cited by. */
+export interface AskSource {
+  n: number;
+  ref: string;
+  project: string;
+  slug: string;
+  title: string;
+  version: number;
+}
+
+/** One question and its answer. While it is `running`, `answer` is what has been written so far. */
+export interface AskTurn {
+  id: string;
+  question: string;
+  createdAt: string;
+  state: "running" | "done" | "stopped" | "failed";
+  step: string;
+  answer: string;
+  sources: AskSource[];
+  model: string;
+  error: string;
+  /** The answer drew on a document the person can no longer read, so it isn't shown. */
+  withheld: boolean;
+}
+
+/** A saved conversation, as listed. */
+export interface AskConversation {
+  id: string;
+  title: string;
+  updatedAt: string;
+  turns: number;
+}
+
 /** A project's brief: what it is, who is in it and what its documents are. */
 export interface ProjectBrief {
   brief: {

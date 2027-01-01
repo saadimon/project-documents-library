@@ -45,6 +45,11 @@ export interface ChatRequest {
   images?: Image[];
   /** The answer's length: local models stop here. Hosted models are told the length in the prompt instead. */
   maxTokens: number;
+  /**
+   * Given the answer so far each time more of it arrives, for text shown while it is written.
+   * A server that can't stream answers in one piece, and this is then never called.
+   */
+  onText?: (soFar: string) => void;
 }
 
 /** Whose model is at work, as shown while it runs: "the local model", "Mira's Claude", "Mira's DeepSeek". */
@@ -130,11 +135,31 @@ async function openAiChat(ctx: Ctx, engine: Exclude<Engine, { kind: "claude" }>,
     // token limit on thinking), so they get their defaults and the length the prompt asks for.
     ...(hosted ? {} : { temperature: 0.2, max_tokens: req.maxTokens }),
     ...(json ? { response_format: { type: "json_object" } } : {}),
+    ...(req.onText ? { stream: true } : {}),
   });
+  // A streamed answer is server-sent events, each a "data:" line holding the next few characters.
+  let streamed = "";
+  let pending = "";
+  const decoder = new TextDecoder();
+  const onChunk = (chunk: Buffer) => {
+    const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
+    pending = lines.pop()!;
+    const before = streamed.length;
+    for (const line of lines) {
+      if (!line.startsWith("data:") || line.includes("[DONE]")) continue;
+      try {
+        const delta = (JSON.parse(line.slice(5)) as { choices?: { delta?: { content?: unknown } }[] }).choices?.[0]?.delta?.content;
+        if (typeof delta === "string") streamed += delta;
+      } catch {
+        // Not an event of ours: a server that answered in one piece is read below.
+      }
+    }
+    if (streamed.length > before) req.onText!(streamed);
+  };
   let res: { status: number; text: string };
   try {
     const headers = { "content-type": "application/json", ...(hosted ? { authorization: `Bearer ${engine.apiKey}` } : {}) };
-    res = await slowPost(`${base}/chat/completions`, headers, Buffer.from(payload), timeout, engine.signal);
+    res = await slowPost(`${base}/chat/completions`, headers, Buffer.from(payload), timeout, engine.signal, req.onText ? onChunk : undefined);
   } catch (err) {
     if (engine.signal?.aborted) throw new StoppedError();
     if ((err as Error).name === "TimeoutError") throw new Error(`${model} took longer than ${timeout / 60_000} minutes`);
@@ -148,6 +173,7 @@ async function openAiChat(ctx: Ctx, engine: Exclude<Engine, { kind: "claude" }>,
     if (res.status >= 500 || res.status === 429) throw new TransientError(`${host} answered ${res.status}: ${detail}`);
     throw new Error(`${model} refused the request: ${res.status} ${detail}`);
   }
+  if (streamed) return streamed;
   let body: { choices?: { message?: { content?: unknown } }[] };
   try {
     body = JSON.parse(res.text);
@@ -177,18 +203,19 @@ function claudeContent(req: ChatRequest): Anthropic.ContentBlockParam[] {
 }
 
 async function claudeChat(engine: Extract<Engine, { kind: "claude" }>, req: ChatRequest): Promise<string> {
+  const params = {
+    model: engine.model,
+    max_tokens: 16_000,
+    system: req.system,
+    messages: [{ role: "user" as const, content: claudeContent(req) }],
+    // Summaries need little reasoning; low effort keeps them quick and cheap.
+    output_config: { effort: "low" as const },
+  };
+  const { onText } = req;
   const res = await claudeCall(engine, () =>
-    client(engine).messages.create(
-      {
-        model: engine.model,
-        max_tokens: 16_000,
-        system: req.system,
-        messages: [{ role: "user", content: claudeContent(req) }],
-        // Summaries need little reasoning; low effort keeps them quick and cheap.
-        output_config: { effort: "low" },
-      },
-      { signal: engine.signal },
-    ),
+    onText
+      ? client(engine).messages.stream(params, { signal: engine.signal }).on("text", (_delta, soFar) => onText(soFar)).finalMessage()
+      : client(engine).messages.create(params, { signal: engine.signal }),
   );
   return res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
 }

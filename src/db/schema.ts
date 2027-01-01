@@ -480,4 +480,31 @@ export const migrations: string[] = [
   ALTER TABLE summary_versions ADD COLUMN by_hand INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE summaries ADD COLUMN by_hand INTEGER NOT NULL DEFAULT 0;
   `,
+
+  // 18: Questions asked of the documents, kept for the person who asked. Each turn is one
+  // question and its answer; sources are the documents it was written from, as JSON.
+  `
+  CREATE TABLE conversations (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id  TEXT REFERENCES projects(id) ON DELETE CASCADE,   -- NULL: everything the person can see
+    document_id TEXT REFERENCES documents(id) ON DELETE CASCADE,  -- set when it is about one document
+    title       TEXT NOT NULL,           -- its first question
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+  );
+  CREATE INDEX conversations_user ON conversations(user_id, updated_at);
+  CREATE TABLE conversation_turns (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    question        TEXT NOT NULL,
+    answer          TEXT NOT NULL DEFAULT '',
+    sources         TEXT NOT NULL DEFAULT '[]',
+    model           TEXT NOT NULL DEFAULT '',
+    state           TEXT NOT NULL CHECK (state IN ('running', 'done', 'stopped', 'failed')),
+    error           TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL
+  );
+  CREATE INDEX conversation_turns_conversation ON conversation_turns(conversation_id, created_at);
+  `,
 ];
