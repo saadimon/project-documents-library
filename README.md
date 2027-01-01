@@ -280,6 +280,11 @@ with a **progress report**: how many tasks are done, in progress, to do and defe
 the same for every document. **Delete all** empties the
 document's list, or on the project's tab every document's, after asking.
 
+**Board** shows the same tasks as a board with a column for each status: To do, In progress, Done and Deferred.
+Editors drag a card to another column to change its status, or use the menu on the card, which does the same
+from a keyboard or a touch screen; dropping a card on Deferred asks for the reason first. **List** goes back,
+and the browser remembers which of the two you last used.
+
 **Export** takes the tasks shown to another board: a CSV file (Jira, Asana, Notion, ClickUp, monday.com,
 spreadsheets), a Markdown checklist (GitHub, GitLab), or a plain list to paste into Trello.
 

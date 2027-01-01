@@ -52,3 +52,10 @@ export const TYPE_LABELS: Record<string, string> = {
 export function pluralize(n: number, word: string, plural = `${word}s`): string {
   return `${n} ${n === 1 ? word : plural}`;
 }
+
+export const TASK_STATUS_LABELS = { todo: "To do", doing: "In progress", done: "Done", deferred: "Deferred" } as const;
+
+/** Today as YYYY-MM-DD in local time, to compare with a due date. */
+export const today = () => new Date().toLocaleDateString("en-CA");
+/** A YYYY-MM-DD date as people read it. */
+export const shortDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { dateStyle: "medium" });

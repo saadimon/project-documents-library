@@ -2,15 +2,15 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { api, paths, qs, type EngineChoice, type Engines, type Task, type TaskProgress, type TaskStatus } from "../api";
-import { pluralize } from "../format";
+import { pluralize, shortDate, TASK_STATUS_LABELS as STATUS_LABELS, today } from "../format";
 import { useBoard, useTasks } from "../queries";
 import { SendToBoardDialog } from "./Board";
+import { TaskBoard } from "./TaskBoard";
 import { EngineButtons } from "./EngineButtons";
 import { ModelMenu } from "./ModelMenu";
 import { Badge, Button, ConfirmDialog, CopyButton, Dialog, Empty, ErrorBox, Field, Spinner } from "./ui";
 
 type Show = "open" | "done" | "deferred" | "all";
-const STATUS_LABELS: Record<TaskStatus, string> = { todo: "To do", doing: "In progress", done: "Done", deferred: "Deferred" };
 const isOpen = (t: Task) => t.status === "todo" || t.status === "doing";
 
 /** The order a report reads in: what is finished first, then what is moving, waiting and set aside. */
@@ -103,8 +103,6 @@ function DeferDialog({ project, task, onClose }: { project: string; task: Task; 
   );
 }
 
-const today = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD, in local time
-const shortDate = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { dateStyle: "medium" });
 
 /**
  * Starts finding a document's tasks. With one engine set up it starts right away; with both
@@ -382,6 +380,12 @@ export function Tasks({
   const query = useTasks(project, document?.slug);
   // A project's list is for what is left to do; a document's shows how far it has got.
   const [show, setShow] = useState<Show>(document ? "all" : "open");
+  // The list or the board, as this browser last had it.
+  const [view, setView] = useState<"list" | "board">(() => (localStorage.getItem("tasks-view") === "board" ? "board" : "list"));
+  const choose = (v: "list" | "board") => {
+    localStorage.setItem("tasks-view", v);
+    setView(v);
+  };
   const [exporting, setExporting] = useState(false);
   const board = useBoard(project).data?.link;
   const [sending, setSending] = useState(false);
@@ -409,7 +413,8 @@ export function Tasks({
   const { tasks: all, running } = query.data;
   const open = all.filter(isOpen);
   const progress = countTasks(all);
-  const shown = show === "all" ? all : show === "open" ? open : all.filter((t) => t.status === show);
+  // The board lays out every status, so it shows them all.
+  const shown = view === "board" || show === "all" ? all : show === "open" ? open : all.filter((t) => t.status === show);
   // A project's report also says how each document stands; it counts all of a document's tasks, not only those shown.
   const perDocument = new Map<string, Task[]>();
   if (!document) for (const t of all) perDocument.set(t.document.slug, [...(perDocument.get(t.document.slug) ?? []), t]);
@@ -434,12 +439,24 @@ export function Tasks({
         <>
           <ProgressReport progress={progress} />
           <div className="task-toolbar">
-            <select className="input input-sm" aria-label="Show" value={show} onChange={(e) => setShow(e.target.value as Show)}>
-              <option value="open">Open ({open.length})</option>
-              <option value="done">Done ({progress.done})</option>
-              <option value="deferred">Deferred ({progress.deferred})</option>
-              <option value="all">All ({all.length})</option>
-            </select>
+            <div className="task-toolbar-actions">
+              <div className="task-views" role="group" aria-label="View">
+                <Button size="sm" aria-pressed={view === "list"} onClick={() => choose("list")}>
+                  List
+                </Button>
+                <Button size="sm" aria-pressed={view === "board"} onClick={() => choose("board")}>
+                  Board
+                </Button>
+              </div>
+              {view === "list" && (
+                <select className="input input-sm" aria-label="Show" value={show} onChange={(e) => setShow(e.target.value as Show)}>
+                  <option value="open">Open ({open.length})</option>
+                  <option value="done">Done ({progress.done})</option>
+                  <option value="deferred">Deferred ({progress.deferred})</option>
+                  <option value="all">All ({all.length})</option>
+                </select>
+              )}
+            </div>
             <div className="task-toolbar-actions">
               {canEdit && (
                 <Button size="sm" variant="ghost" className="danger-text" onClick={() => setClearing(true)} disabled={!!running}>
@@ -458,7 +475,8 @@ export function Tasks({
           </div>
           {finding}
           {shown.length === 0 && <Empty title={show === "open" ? "Nothing left to do" : show === "deferred" ? "Nothing deferred" : "Nothing done yet"} />}
-          {[...groups.values()].map((list) => (
+          {view === "board" && <TaskBoard project={project} tasks={all} canEdit={canEdit} showDocument={!document} onEdit={setEditing} onDefer={setDeferring} />}
+          {view === "list" && [...groups.values()].map((list) => (
             <section key={list[0]!.document.slug} aria-label={list[0]!.document.title}>
               {!document && (
                 <h2 className="task-group">

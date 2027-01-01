@@ -1935,6 +1935,78 @@ a.btn {
   display: flex;
   gap: 8px;
 }
+.task-views {
+  display: flex;
+}
+.task-views .btn:first-child {
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+.task-views .btn:last-child {
+  border-radius: 0 var(--radius) var(--radius) 0;
+  margin-left: -1px;
+}
+.task-views .btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: var(--accent);
+  position: relative;
+}
+/* Tasks as a board: a column per status */
+.task-board {
+  display: grid;
+  /* Four columns fit the page; on a narrow screen they keep a readable width and scroll. */
+  grid-template-columns: repeat(4, minmax(180px, 1fr));
+  gap: 12px;
+  align-items: start;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.task-column {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px;
+  min-height: 120px;
+}
+.task-column-over {
+  border-color: var(--accent);
+  box-shadow: var(--focus);
+}
+.task-column-head {
+  font-size: 0.9rem;
+  margin: 0 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.task-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.task-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.task-card[draggable="true"] {
+  cursor: grab;
+}
+.task-card-dragging {
+  opacity: 0.5;
+}
+.task-card-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 8px;
+}
 .task-group {
   font-size: 0.95rem;
   margin: 0 0 8px;
