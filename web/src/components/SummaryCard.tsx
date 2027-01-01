@@ -175,7 +175,20 @@ export function SummaryCard({
       </div>
       {note !== null && canEdit && !s.running && (
         <Field label="Instructions for the next summary" hint={`Such as "focus on costs" or "write in Urdu". Then choose ${verb} above. They are shown with the summary.`}>
-          {(id) => <input id={id} className="input" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} autoFocus />}
+          {(id) => (
+            <span className="inline-form">
+              <input
+                id={id}
+                className="input"
+                maxLength={300}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setNote(null)}
+                autoFocus
+              />
+              <Button onClick={() => setNote(null)}>Cancel</Button>
+            </span>
+          )}
         </Field>
       )}
       {s.running ? (
