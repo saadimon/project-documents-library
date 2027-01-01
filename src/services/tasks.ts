@@ -66,6 +66,8 @@ interface TaskRow {
   updated_at: string;
   completed_at: string | null;
   deferred_reason: string;
+  /** Its place in its status's column on the board; null until someone places it. */
+  board_rank: number | null;
   /** Its ticket on the connected board, once someone sent it there. */
   ticket: string | null;
   ticket_url: string | null;
@@ -87,6 +89,8 @@ const publicTask = (project: string, t: TaskRow) => ({
   status: t.status,
   /** Why it isn't being worked on; "" unless deferred, and when nobody said. */
   deferredReason: t.deferred_reason,
+  /** Its place in its column on the board, from the top; null: after the placed ones, in the list's order. */
+  rank: t.board_rank,
   /** Which model wrote it; null when a person did. */
   model: t.model,
   createdAt: t.created_at,
@@ -191,6 +195,7 @@ function append(ctx: Ctx, actor: Actor, projectSlug: string, slug: string, versi
         updated_at: ts,
         completed_at: input.status === "done" ? ts : null,
         deferred_reason: "",
+        board_rank: null,
         ticket: null,
         ticket_url: null,
         slug: document.slug,
@@ -244,12 +249,36 @@ function loadTask(ctx: Ctx, actor: Actor, projectSlug: string, id: string) {
   return { project, task };
 }
 
+/**
+ * Puts a task above `before` in its status's column on the project's board, or at the end,
+ * and numbers that column afresh. The column is the whole project's, whoever can see which task.
+ */
+function place(ctx: Ctx, projectId: string, id: string, status: TaskStatus, before: string | null): number {
+  const column = all<{ id: string }>(
+    ctx.db,
+    `SELECT t.id FROM tasks t JOIN documents d ON d.id = t.document_id WHERE d.project_id = ? AND t.status = ? AND t.id != ?
+     ORDER BY t.board_rank IS NULL, t.board_rank, d.title COLLATE NOCASE, d.id, t.position`,
+    projectId,
+    status,
+    id,
+  ).map((t) => t.id);
+  const at = before === null ? -1 : column.indexOf(before);
+  column.splice(at < 0 ? column.length : at, 0, id);
+  column.forEach((taskId, rank) => run(ctx.db, "UPDATE tasks SET board_rank = ? WHERE id = ?", rank, taskId));
+  return column.indexOf(id);
+}
+
 export function updateTask(
   ctx: Ctx,
   actor: Actor,
   projectSlug: string,
   id: string,
-  patch: Partial<TaskInput> & { status?: TaskStatus | undefined; deferredReason?: string | undefined },
+  patch: Partial<TaskInput> & {
+    status?: TaskStatus | undefined;
+    deferredReason?: string | undefined;
+    /** Places it on the board: above the task with this id in its column, or with null at the end. */
+    before?: string | null | undefined;
+  },
 ): Task {
   const { project, task } = loadTask(ctx, actor, projectSlug, id);
   const status = patch.status ?? task.status;
@@ -266,11 +295,16 @@ export function updateTask(
     // The reason belongs to the deferral: taking the task up again drops it.
     deferred_reason: status !== "deferred" ? "" : patch.deferredReason === undefined ? task.deferred_reason : patch.deferredReason.trim().slice(0, MAX_REASON_CHARS),
   };
-  run(
-    ctx.db,
-    "UPDATE tasks SET title = ?, notes = ?, assignee = ?, due_date = ?, status = ?, updated_at = ?, completed_at = ?, deferred_reason = ? WHERE id = ?",
-    next.title, next.notes, next.assignee, next.due_date, next.status, next.updated_at, next.completed_at, next.deferred_reason, id,
-  );
+  // A task that changes status without being placed goes to the end of its new column.
+  if (status !== task.status) next.board_rank = null;
+  transaction(ctx.db, () => {
+    run(
+      ctx.db,
+      "UPDATE tasks SET title = ?, notes = ?, assignee = ?, due_date = ?, status = ?, updated_at = ?, completed_at = ?, deferred_reason = ?, board_rank = ? WHERE id = ?",
+      next.title, next.notes, next.assignee, next.due_date, next.status, next.updated_at, next.completed_at, next.deferred_reason, next.board_rank, id,
+    );
+    if (patch.before !== undefined) next.board_rank = place(ctx, project.id, id, status, patch.before);
+  });
   if (task.ticket) boardTouched(project.id);
   projectChanged(ctx, project.id);
   return publicTask(project.slug, next);

@@ -2001,8 +2001,25 @@ a.btn {
 .task-card-dragging {
   opacity: 0.5;
 }
+/* Where a dragged card would land: a line above the card it goes before, or at the column's end. */
+.task-card-target {
+  box-shadow: 0 -4px 0 -1px var(--accent), var(--shadow);
+}
+.task-cards-end::after {
+  content: "";
+  height: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.task-card-buttons {
+  display: flex;
+}
+.task-card-buttons .btn {
+  padding-inline: 6px;
+}
 .task-card-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 6px;
   margin-top: 8px;

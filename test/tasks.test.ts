@@ -114,6 +114,11 @@ it("finding tasks again keeps people's changes; only editors change them, throug
   expect(report.progress).toEqual({ todo: 1, doing: 0, done: 1, deferred: 1, total: 3 });
   expect((await admin.patch(`/api/projects/garden/tasks/${formula!.id}`, { status: "todo" })).body.task).toMatchObject({ status: "todo", deferredReason: "" });
 
+  // Placing a task on the board puts it above the one named, and the column keeps that order.
+  await admin.patch(`/api/projects/garden/tasks/${formula!.id}`, { before: pond!.id });
+  const ranked = (await admin.get("/api/projects/garden/tasks?status=todo")).body.tasks.sort((a: any, b: any) => a.rank - b.rank);
+  expect(ranked.map((t: any) => t.id)).toEqual([formula!.id, pond!.id]);
+
   // Viewers read; they can't change tasks, nor reach them through a project they own.
   expect((await member.get("/api/projects/garden/tasks?status=open")).body.tasks).toHaveLength(2);
   expect((await member.post("/api/projects/garden/documents/plan/tasks/generate", { engine: "local" })).status).toBe(403);

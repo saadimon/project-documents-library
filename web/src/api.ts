@@ -266,6 +266,8 @@ export interface Task {
   status: TaskStatus;
   /** Why it isn't being worked on; "" unless deferred, and when nobody said. */
   deferredReason: string;
+  /** Its place in its column on the board, from the top; null: after the placed ones. */
+  rank: number | null;
   /** Which model wrote it; null when a person did. */
   model: string | null;
   createdAt: string;

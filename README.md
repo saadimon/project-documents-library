@@ -281,8 +281,10 @@ the same for every document. **Delete all** empties the
 document's list, or on the project's tab every document's, after asking.
 
 **Board** shows the same tasks as a board with a column for each status: To do, In progress, Done and Deferred.
-Editors drag a card to another column to change its status, or use the menu on the card, which does the same
-from a keyboard or a touch screen; dropping a card on Deferred asks for the reason first. **List** goes back,
+Editors drag a card to another column to change its status, and up or down to change its place in a column;
+the menu and the arrows on the card do the same from a keyboard or a touch screen. Dropping a card on Deferred
+asks for the reason first. The order of a column is the project's, the same for everyone, and the list keeps
+its own order by document. **List** goes back,
 and the browser remembers which of the two you last used.
 
 **Export** takes the tasks shown to another board: a CSV file (Jira, Asana, Notion, ClickUp, monday.com,
@@ -502,7 +504,7 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `PATCH projects/:p/documents/:a/summary` | Editors: `{ summary, description?, version? }`; saves their own wording as a new version and puts it in use |
 | `GET projects/:p/tasks?document&status` | A project's tasks, or one document's; `status` is `open`, `todo`, `doing`, `done` or `deferred`; also returns `progress`, the count per status |
 | `GET projects/:p/tasks/export?format=csv\|md` | The same tasks as a file (same filters) |
-| `PATCH/DELETE projects/:p/tasks/:id` | Editors: change `{ title?, notes?, assignee?, dueDate?, status? }` / delete |
+| `PATCH/DELETE projects/:p/tasks/:id` | Editors: change `{ title?, notes?, assignee?, dueDate?, status?, deferredReason?, before? }` / delete. `before` places it on the board above the task with that id in its column, or with `null` at the end |
 | `DELETE projects/:p/tasks?document` | Editors: delete all of a document's tasks, or without `document` the whole project's; returns `{ deleted }` |
 | `POST projects/:p/documents/:a/tasks` | Editors: add a task `{ title, notes?, assignee?, dueDate? }` |
 | `POST projects/:p/documents/:a/tasks/generate` | Editors: `{ engine: "claude" \| "local" \| a provider id, model? }`; finds tasks in the background (202) |

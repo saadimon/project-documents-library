@@ -516,7 +516,7 @@ async function mirrorTask(ctx: Ctx, board: Board, tickets: Map<string, z.infer<t
   const there = STATUSES.find((s) => columns[s] === ticket.column);
   if (there && there !== base.status) {
     // Why it was deferred, or taken up again, is on the board: the reason kept here no longer holds.
-    sets.push("status = ?", there === "done" ? "completed_at = COALESCE(completed_at, ?)" : "completed_at = ?", "deferred_reason = ''");
+    sets.push("status = ?", there === "done" ? "completed_at = COALESCE(completed_at, ?)" : "completed_at = ?", "deferred_reason = ''", "board_rank = NULL");
     values.push(there, there === "done" ? now() : null);
     next.status = there;
     next.reason = "";

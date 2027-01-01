@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type DragEvent } from "react";
 import { Link } from "react-router";
 import { api, paths, type Task, type TaskStatus } from "../api";
 import { shortDate, TASK_STATUS_LABELS as LABELS, today } from "../format";
@@ -7,10 +7,31 @@ import { Button, ErrorBox } from "./ui";
 
 const COLUMNS: TaskStatus[] = ["todo", "doing", "done", "deferred"];
 
+/** Where a dragged card would land: in this column, above the card with this id, or at the end. */
+interface Place {
+  status: TaskStatus;
+  before: string | null;
+}
+
+/** A column's cards from the top: the ones someone placed, then the rest in the list's order. */
+const inOrder = (tasks: Task[], status: TaskStatus) =>
+  tasks
+    .filter((t) => t.status === status)
+    .sort((a, b) =>
+      a.rank === b.rank
+        ? 0
+        : a.rank === null
+          ? 1
+          : b.rank === null
+            ? -1
+            : a.rank - b.rank,
+    );
+
 /**
- * Tasks as a board: a column per status, and a card moves by being dragged to another column.
- * Dragging needs a mouse, so each card also has a menu that does the same from the keyboard
- * or a touch screen. Deferring asks for the reason first, as it does in the list.
+ * Tasks as a board: a column per status. A card is dragged to another column to change its
+ * status, and up or down to change its place; the order is the project's, the same for
+ * everyone. Dragging needs a mouse, so each card also has a menu and arrows that do the same
+ * from the keyboard or a touch screen. Deferring asks for the reason first, as it does in the list.
  */
 export function TaskBoard({
   project,
@@ -30,24 +51,50 @@ export function TaskBoard({
 }) {
   const qc = useQueryClient();
   const [dragging, setDragging] = useState<string | null>(null);
-  const [over, setOver] = useState<TaskStatus | null>(null);
+  const [over, setOver] = useState<Place | null>(null);
   const key = ["tasks", project];
   const move = useMutation({
-    mutationFn: (m: { id: string; status: TaskStatus }) => api.patch(`${paths.project(project)}/tasks/${m.id}`, { status: m.status }),
+    mutationFn: (m: Place & { id: string }) =>
+      api.patch(`${paths.project(project)}/tasks/${m.id}`, {
+        status: m.status,
+        before: m.before,
+      }),
     // The card lands at once; the list is read again afterwards, which also undoes a move that failed.
     onMutate: async (m) => {
       await qc.cancelQueries({ queryKey: key });
-      qc.setQueriesData<{ tasks: Task[] }>({ queryKey: key }, (d) => d && { ...d, tasks: d.tasks.map((t) => (t.id === m.id ? { ...t, status: m.status } : t)) });
+      qc.setQueriesData<{ tasks: Task[] }>({ queryKey: key }, (d) => {
+        if (!d) return d;
+        // The column as it will be numbered: the card put in above `before`, or at the end.
+        const column = inOrder(d.tasks, m.status)
+          .map((t) => t.id)
+          .filter((id) => id !== m.id);
+        const at = m.before === null ? -1 : column.indexOf(m.before);
+        column.splice(at < 0 ? column.length : at, 0, m.id);
+        return {
+          ...d,
+          tasks: d.tasks.map((t) =>
+            column.includes(t.id)
+              ? { ...t, status: m.status, rank: column.indexOf(t.id) }
+              : t,
+          ),
+        };
+      });
     },
     onSettled: () => qc.invalidateQueries({ queryKey: key }),
   });
-  const moveTo = (task: Task | undefined, status: TaskStatus) => {
-    if (!task || task.status === status) return;
-    if (status === "deferred") onDefer(task);
-    else move.mutate({ id: task.id, status });
+  const moveTo = (task: Task | undefined, place: Place) => {
+    if (!task || place.before === task.id) return;
+    // Deferring asks why first; the card then joins the end of that column.
+    if (place.status === "deferred" && task.status !== "deferred")
+      onDefer(task);
+    else move.mutate({ id: task.id, ...place });
   };
-  const drop = (status: TaskStatus) => {
-    moveTo(tasks.find((t) => t.id === dragging), status);
+  // Where the card is let go decides its place; `over` only draws the line while it is carried.
+  const drop = (place: Place) => {
+    moveTo(
+      tasks.find((t) => t.id === dragging),
+      place,
+    );
     setDragging(null);
     setOver(null);
   };
@@ -57,73 +104,178 @@ export function TaskBoard({
       <ErrorBox error={move.error} title="The task couldn't be moved" />
       <div className="task-board">
         {COLUMNS.map((status) => {
-          const list = tasks.filter((t) => t.status === status);
+          const list = inOrder(tasks, status);
+          const here = dragging && over?.status === status ? over : null;
           return (
             <section
               key={status}
-              className={over === status && dragging ? "task-column task-column-over" : "task-column"}
+              className={here ? "task-column task-column-over" : "task-column"}
               aria-label={`${LABELS[status]}: ${list.length}`}
               onDragOver={(e) => {
                 if (!dragging) return;
                 e.preventDefault();
-                setOver(status);
+                // Over the column but no card: the end of it.
+                setOver({ status, before: null });
               }}
               onDrop={(e) => {
                 e.preventDefault();
-                drop(status);
+                drop({ status, before: null });
               }}
             >
               <h2 className="task-column-head">
                 <span className={`task-key task-part-${status}`} aria-hidden />
                 {LABELS[status]} <span className="muted">{list.length}</span>
               </h2>
-              <ul className="task-cards">
-                {list.map((t) => (
-                  <li
-                    key={t.id}
-                    className={dragging === t.id ? "task-card task-card-dragging" : "task-card"}
-                    draggable={canEdit}
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData("text/plain", t.title);
-                      e.dataTransfer.effectAllowed = "move";
-                      setDragging(t.id);
-                    }}
-                    onDragEnd={() => {
-                      setDragging(null);
-                      setOver(null);
-                    }}
-                  >
-                    <p className="task-title">{t.title}</p>
-                    <div className="task-meta">
-                      {showDocument && <Link to={`/p/${project}/d/${t.document.slug}?tab=tasks`}>{t.document.title}</Link>}
-                      {t.assignee && <span>{t.assignee}</span>}
-                      {t.dueDate && <span className={status !== "done" && t.dueDate < today() ? "danger-text" : undefined}>Due {shortDate(t.dueDate)}</span>}
-                      {t.ticket &&
-                        (t.ticket.url ? (
-                          <a href={t.ticket.url} target="_blank" rel="noreferrer">
-                            {t.ticket.key}
-                          </a>
-                        ) : (
-                          <span>{t.ticket.key}</span>
-                        ))}
-                    </div>
-                    {status === "deferred" && t.deferredReason && <p className="task-reason">{t.deferredReason}</p>}
-                    {canEdit && (
-                      <div className="task-card-actions">
-                        <select className="input input-sm" aria-label={`Move ${t.title} to`} value={t.status} onChange={(e) => moveTo(t, e.target.value as TaskStatus)}>
-                          {COLUMNS.map((s) => (
-                            <option key={s} value={s}>
-                              {LABELS[s]}
-                            </option>
+              <ul
+                className={
+                  here && here.before === null
+                    ? "task-cards task-cards-end"
+                    : "task-cards"
+                }
+              >
+                {list.map((t, i) => {
+                  // The upper half of a card means above it, the lower half above the next one.
+                  const placeAt = (e: DragEvent<HTMLLIElement>): Place => {
+                    const box = e.currentTarget.getBoundingClientRect();
+                    return {
+                      status,
+                      before:
+                        e.clientY < box.top + box.height / 2
+                          ? t.id
+                          : (list[i + 1]?.id ?? null),
+                    };
+                  };
+                  return (
+                    <li
+                      key={t.id}
+                      className={[
+                        "task-card",
+                        dragging === t.id ? "task-card-dragging" : "",
+                        here?.before === t.id ? "task-card-target" : "",
+                      ]
+                        .join(" ")
+                        .trim()}
+                      draggable={canEdit}
+                      onDragOver={(e) => {
+                        if (!dragging) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setOver(placeAt(e));
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        drop(placeAt(e));
+                      }}
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData("text/plain", t.title);
+                        e.dataTransfer.effectAllowed = "move";
+                        setDragging(t.id);
+                      }}
+                      onDragEnd={() => {
+                        setDragging(null);
+                        setOver(null);
+                      }}
+                    >
+                      <p className="task-title">{t.title}</p>
+                      <div className="task-meta">
+                        {showDocument && (
+                          <Link
+                            to={`/p/${project}/d/${t.document.slug}?tab=tasks`}
+                          >
+                            {t.document.title}
+                          </Link>
+                        )}
+                        {t.assignee && <span>{t.assignee}</span>}
+                        {t.dueDate && (
+                          <span
+                            className={
+                              status !== "done" && t.dueDate < today()
+                                ? "danger-text"
+                                : undefined
+                            }
+                          >
+                            Due {shortDate(t.dueDate)}
+                          </span>
+                        )}
+                        {t.ticket &&
+                          (t.ticket.url ? (
+                            <a
+                              href={t.ticket.url}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {t.ticket.key}
+                            </a>
+                          ) : (
+                            <span>{t.ticket.key}</span>
                           ))}
-                        </select>
-                        <Button size="sm" variant="ghost" onClick={() => onEdit(t)}>
-                          Edit
-                        </Button>
                       </div>
-                    )}
-                  </li>
-                ))}
+                      {status === "deferred" && t.deferredReason && (
+                        <p className="task-reason">{t.deferredReason}</p>
+                      )}
+                      {canEdit && (
+                        <div className="task-card-actions">
+                          <select
+                            className="input input-sm"
+                            aria-label={`Move ${t.title} to`}
+                            value={t.status}
+                            onChange={(e) =>
+                              moveTo(t, {
+                                status: e.target.value as TaskStatus,
+                                before: null,
+                              })
+                            }
+                          >
+                            {COLUMNS.map((s) => (
+                              <option key={s} value={s}>
+                                {LABELS[s]}
+                              </option>
+                            ))}
+                          </select>
+                          <span className="task-card-buttons">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Move ${t.title} up`}
+                              title="Move up"
+                              disabled={i === 0}
+                              onClick={() =>
+                                moveTo(t, { status, before: list[i - 1]!.id })
+                              }
+                            >
+                              ↑
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Move ${t.title} down`}
+                              title="Move down"
+                              disabled={i === list.length - 1}
+                              onClick={() =>
+                                moveTo(t, {
+                                  status,
+                                  before: list[i + 2]?.id ?? null,
+                                })
+                              }
+                            >
+                              ↓
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`Edit ${t.title}`}
+                              title="Edit"
+                              onClick={() => onEdit(t)}
+                            >
+                              ✎
+                            </Button>
+                          </span>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           );

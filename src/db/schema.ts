@@ -507,4 +507,10 @@ export const migrations: string[] = [
   );
   CREATE INDEX conversation_turns_conversation ON conversation_turns(conversation_id, created_at);
   `,
+
+  // 19: Where a task sits in its status's column on the board, counted from the top. NULL until
+  // someone places it: such tasks follow the placed ones, in the list's order.
+  `
+  ALTER TABLE tasks ADD COLUMN board_rank INTEGER;
+  `,
 ];
