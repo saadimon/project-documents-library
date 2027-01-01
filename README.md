@@ -282,8 +282,8 @@ document's list, or on the project's tab every document's, after asking.
 
 **Board** shows the same tasks as a board with a column for each status: To do, In progress, Done and Deferred.
 Editors drag a card to another column to change its status, and up or down to change its place in a column;
-the menu and the arrows on the card do the same from a keyboard or a touch screen. Dropping a card on Deferred
-asks for the reason first. The order of a column is the project's, the same for everyone, and the list keeps
+the arrows on the card change its place from a keyboard or a touch screen, where its status is changed in the
+list. Dropping a card on Deferred asks for the reason first. The order of a column is the project's, the same for everyone, and the list keeps
 its own order by document. **List** goes back,
 and the browser remembers which of the two you last used.
 

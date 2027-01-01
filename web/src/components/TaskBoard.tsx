@@ -3,7 +3,7 @@ import { useState, type DragEvent } from "react";
 import { Link } from "react-router";
 import { api, paths, type Task, type TaskStatus } from "../api";
 import { shortDate, TASK_STATUS_LABELS as LABELS, today } from "../format";
-import { Button, ErrorBox } from "./ui";
+import { Badge, Button, ErrorBox } from "./ui";
 
 const COLUMNS: TaskStatus[] = ["todo", "doing", "done", "deferred"];
 
@@ -30,8 +30,9 @@ const inOrder = (tasks: Task[], status: TaskStatus) =>
 /**
  * Tasks as a board: a column per status. A card is dragged to another column to change its
  * status, and up or down to change its place; the order is the project's, the same for
- * everyone. Dragging needs a mouse, so each card also has a menu and arrows that do the same
- * from the keyboard or a touch screen. Deferring asks for the reason first, as it does in the list.
+ * everyone. Dragging needs a mouse, so each card also has arrows that change its place from
+ * the keyboard or a touch screen; there, a card's status is changed in the list. Deferring
+ * asks for the reason first, as it does in the list.
  */
 export function TaskBoard({
   project,
@@ -198,41 +199,26 @@ export function TaskBoard({
                             Due {shortDate(t.dueDate)}
                           </span>
                         )}
-                        {t.ticket &&
-                          (t.ticket.url ? (
-                            <a
-                              href={t.ticket.url}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              {t.ticket.key}
-                            </a>
-                          ) : (
-                            <span>{t.ticket.key}</span>
-                          ))}
+                        {t.ticket && (
+                          <span>
+                            <Badge tone="ok" title="Changes here and on the board follow each other">
+                              Connected
+                            </Badge>{" "}
+                            {t.ticket.url ? (
+                              <a href={t.ticket.url} target="_blank" rel="noreferrer">
+                                {t.ticket.key}
+                              </a>
+                            ) : (
+                              t.ticket.key
+                            )}
+                          </span>
+                        )}
                       </div>
                       {status === "deferred" && t.deferredReason && (
                         <p className="task-reason">{t.deferredReason}</p>
                       )}
                       {canEdit && (
                         <div className="task-card-actions">
-                          <select
-                            className="input input-sm"
-                            aria-label={`Move ${t.title} to`}
-                            value={t.status}
-                            onChange={(e) =>
-                              moveTo(t, {
-                                status: e.target.value as TaskStatus,
-                                before: null,
-                              })
-                            }
-                          >
-                            {COLUMNS.map((s) => (
-                              <option key={s} value={s}>
-                                {LABELS[s]}
-                              </option>
-                            ))}
-                          </select>
                           <span className="task-card-buttons">
                             <Button
                               size="sm"

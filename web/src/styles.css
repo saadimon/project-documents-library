@@ -2019,8 +2019,7 @@ a.btn {
 }
 .task-card-actions {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 6px;
   margin-top: 8px;
 }
