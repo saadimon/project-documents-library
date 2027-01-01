@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type DragEvent } from "react";
+import { useState, type DragEvent, type UIEvent } from "react";
 import { Link } from "react-router";
 import { api, paths, type Task, type TaskStatus } from "../api";
 import { shortDate, TASK_STATUS_LABELS as LABELS, today } from "../format";
@@ -26,6 +26,18 @@ const inOrder = (tasks: Task[], status: TaskStatus) =>
             ? -1
             : a.rank - b.rank,
     );
+
+const hiding = new WeakMap<Element, number>();
+/** Shows a column's scroll bar while it is scrolled, and hides it again a moment after. */
+function showScrollBar(e: UIEvent<HTMLElement>) {
+  const list = e.currentTarget;
+  list.dataset.scrolling = "";
+  window.clearTimeout(hiding.get(list));
+  hiding.set(
+    list,
+    window.setTimeout(() => delete list.dataset.scrolling, 800),
+  );
+}
 
 /**
  * Tasks as a board: a column per status. A card is dragged to another column to change its
@@ -133,6 +145,7 @@ export function TaskBoard({
                     ? "task-cards task-cards-end"
                     : "task-cards"
                 }
+                onScroll={showScrollBar}
               >
                 {list.map((t, i) => {
                   // The upper half of a card means above it, the lower half above the next one.

@@ -1996,6 +1996,13 @@ a.btn {
   flex-direction: column;
   gap: 16px;
 }
+/* The board takes the page's whole width, so its four columns have room. */
+.tasks:has(.task-board) {
+  max-width: none;
+}
+.tasks:has(.task-board) .task-report {
+  max-width: 900px;
+}
 .input-masked:not(:placeholder-shown) {
   -webkit-text-security: disc;
 }
@@ -2108,7 +2115,7 @@ a.btn {
 .task-board {
   display: grid;
   /* Four columns fit the page; on a narrow screen they keep a readable width and scroll. */
-  grid-template-columns: repeat(4, minmax(180px, 1fr));
+  grid-template-columns: repeat(4, minmax(240px, 1fr));
   gap: 12px;
   align-items: start;
   overflow-x: auto;
@@ -2138,12 +2145,19 @@ a.btn {
      The padding, taken back by the margin, keeps a card's focus ring from being cut off. */
   margin: -4px;
   padding: 4px;
-  max-height: max(320px, 70vh);
+  max-height: max(480px, 85vh);
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* The scroll bar shows only while the column is being scrolled (TaskBoard marks it). */
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+  transition: scrollbar-color 0.3s;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.task-cards[data-scrolling] {
+  scrollbar-color: var(--border-strong) transparent;
 }
 .task-card {
   background: var(--surface);
