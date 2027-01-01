@@ -570,4 +570,16 @@ export const migrations: string[] = [
   );
   ALTER TABLE tasks ADD COLUMN reminded_for TEXT;
   `,
+
+  // 23: Searches a person keeps to run again: a name and the search page's query string.
+  `
+  CREATE TABLE saved_searches (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    query      TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX saved_searches_user ON saved_searches(user_id);
+  `,
 ];

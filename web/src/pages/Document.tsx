@@ -13,7 +13,7 @@ import {
 } from "../api";
 import { DiffView } from "../components/DiffView";
 import { SaveDocumentDialog } from "../components/SaveDocumentDialog";
-import { SourceView } from "../components/SourceView";
+import { CodeBlock, SourceView } from "../components/SourceView";
 import { TagInput } from "../components/TagInput";
 import {
   Badge,
@@ -86,7 +86,7 @@ function TextPanel({ project, doc, version }: { project: string; doc: DocumentDe
     return (
       <div className="source">
         {header(TEXT_SOURCES[t.method] ?? "Text", t.text)}
-        {t.text.trim() ? <pre className="code-view extracted-text">{t.text}</pre> : <Empty title="No text found">Nothing readable was found in this file.</Empty>}
+        {t.text.trim() ? <CodeBlock text={t.text} prose /> : <Empty title="No text found">Nothing readable was found in this file.</Empty>}
       </div>
     );
   }

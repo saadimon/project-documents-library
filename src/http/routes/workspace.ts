@@ -4,7 +4,8 @@ import { z } from "zod";
 import { DOCUMENT_TYPES } from "../../lib/document-types.js";
 import * as documents from "../../services/documents.js";
 import type { Ctx } from "../../services/context.js";
-import { searchDocuments } from "../../services/search.js";
+import { deleteSavedSearch, listSavedSearches, saveSearch } from "../../services/saved-searches.js";
+import { searchAuthors, searchDocuments, searchOther } from "../../services/search.js";
 import { dismissActivity, listActivity, stopActivity } from "../../services/activity.js";
 import * as ask from "../../services/ask.js";
 import { subscribe } from "../../services/live.js";
@@ -164,6 +165,21 @@ export function workspaceRoutes(ctx: Ctx) {
   });
 
   app.get("/search", async (c) => c.json(await searchDocuments(ctx, actorOf(c), toFilters(query(c, searchQuery)))));
+
+  /** The tasks, comments and summaries matching the same words and filters. */
+  app.get("/search/other", (c) => c.json(searchOther(ctx, actorOf(c), toFilters(query(c, searchQuery)))));
+  app.get("/search/authors", (c) => c.json({ authors: searchAuthors(ctx, actorOf(c)) }));
+
+  /** A person's own saved searches. */
+  app.get("/searches", (c) => c.json({ searches: listSavedSearches(ctx, actorOf(c)) }));
+  app.post("/searches", async (c) => {
+    const input = await body(c, z.object({ name: z.string().max(80), query: z.string().max(2000) }));
+    return c.json({ search: saveSearch(ctx, actorOf(c), input) }, 201);
+  });
+  app.delete("/searches/:id", (c) => {
+    deleteSavedSearch(ctx, actorOf(c), c.req.param("id"));
+    return c.body(null, 204);
+  });
 
   /** GET /api/resolve?ref=project/document@v3 */
   app.get("/resolve", (c) => {

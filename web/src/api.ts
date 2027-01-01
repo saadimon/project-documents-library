@@ -165,6 +165,21 @@ export interface DocumentSummary {
   match?: "keyword" | "meaning" | "both";
 }
 
+type Passage = { text: string; match: boolean }[];
+type FoundIn = { project: string; slug: string; title: string };
+/** GET /search/other: what matched beside documents, each with the document it belongs to. */
+export interface OtherResults {
+  tasks: { id: string; status: TaskStatus; snippet: Passage; document: FoundIn }[];
+  comments: { id: string; author: string; createdAt: string; snippet: Passage; document: FoundIn }[];
+  summaries: { snippet: Passage; document: FoundIn }[];
+}
+/** A search kept to run again; `query` is the search page's query string. */
+export interface SavedSearch {
+  id: string;
+  name: string;
+  query: string;
+}
+
 export interface Version {
   version: number;
   ref: string;

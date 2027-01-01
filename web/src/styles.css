@@ -1043,6 +1043,63 @@ textarea.input {
 .filter-bar .tag-list {
   flex-basis: 100%;
 }
+.filter-date {
+  width: auto;
+}
+
+/* A person's kept searches, above the search filters */
+.saved-searches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+.saved-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 13px;
+}
+.saved-search-current {
+  border-color: var(--accent);
+}
+.saved-search button {
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+}
+.saved-search button:hover {
+  color: var(--danger);
+}
+.other-results .snippet {
+  white-space: normal; /* the whole passage: the match may be far into it */
+}
+
+/* Finding words in a document's text */
+.find-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px 6px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.find-bar .input {
+  width: 220px;
+}
+mark.find-current {
+  outline: 2px solid var(--accent);
+}
 .document-list {
   list-style: none;
   margin: 0;

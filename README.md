@@ -374,7 +374,7 @@ this shows, and an admin passes invite links on by hand as before.
   new documents can also come by [email](#email), for those who turn that on.
 - **Summary** above the tabs, and **Summarize** / **Regenerate** for editors (see [Summaries and autofill](#summaries-and-autofill)).
   **Drafts** carry a Draft badge and a Publish button.
-- **Search** across all projects, with highlighted matches. **Tags** shows the shared vocabulary; admins can rename
+- **Search** across all projects, with highlighted matches; filter by project, type, tag, author, size and date; see matching tasks, comments and summaries beside documents; open a document's text at the match; save searches to run again. **Tags** shows the shared vocabulary; admins can rename
   (merge) or delete tags. **Settings** has your profile, password, API tokens and Claude API key. **Admin** has users, invites, the audit log, and
   **System**: backups, storage use and cleanup, and versions.
 
@@ -570,7 +570,10 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `GET/PUT projects/:p/watch` | Whether you watch the project and, with `?document=`, that document, and get the project's email: `{ project, document, email }`; `PUT { document?, watching }` starts or stops one, `PUT { email }` the project's email |
 | `GET projects/:p/documents/:a/people` | The people a comment on the document can name with `@` |
 | `GET notifications` · `POST notifications/read` | Your latest 100 notifications and the `unread` count; mark `{ ids? }` read, or all without `ids` |
-| `GET search` | `q, project, tag (repeatable; all must match), type, author, updatedSince, updatedBefore, deleted, limit, offset` |
+| `GET search` | `q, project, tag (repeatable; all must match), type, author, updatedSince, updatedBefore, minSize, maxSize (bytes), deleted, limit, offset` |
+| `GET search/other` | The same parameters: the tasks, comments and summaries containing every word of `q`, on documents the search would show |
+| `GET search/authors` | Who created the documents you can see, for the author filter |
+| `GET searches`, `POST searches`, `DELETE searches/:id` | Your saved searches: `{ name, query }`, where `query` is the search page's query string |
 | `GET resolve?ref=` | Resolve a reference |
 | `GET tags?prefix=` · `PATCH/DELETE tags/:tag` | Tag vocabulary with counts / admin rename (merges) or delete |
 | `GET types` | Document types and default MIME types |

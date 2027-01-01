@@ -17,6 +17,8 @@ import {
   type Me,
   type Member,
   type Project,
+  type OtherResults,
+  type SavedSearch,
   type SearchResult,
   type ShareLink,
   type SystemReport,
@@ -150,19 +152,54 @@ export interface SearchFilters {
   project?: string;
   tags?: string[];
   type?: DocumentType | "";
+  author?: string;
+  updatedSince?: string;
+  updatedBefore?: string;
+  minSize?: number;
+  maxSize?: number;
   deleted?: boolean;
   limit?: number;
 }
 
+const searchParams = (f: SearchFilters) => ({
+  q: f.q?.trim(),
+  project: f.project,
+  tag: f.tags,
+  type: f.type || undefined,
+  author: f.author,
+  updatedSince: f.updatedSince,
+  updatedBefore: f.updatedBefore,
+  minSize: f.minSize,
+  maxSize: f.maxSize,
+});
+
+/** The tasks, comments and summaries matching a search's words, within the same filters. */
+export function useOtherResults(f: SearchFilters) {
+  const params = searchParams(f);
+  return useQuery({
+    queryKey: ["search", "other", params],
+    queryFn: () => api.get<OtherResults>(`/search/other${qs(params)}`),
+    enabled: !!params.q,
+  });
+}
+
+export function useSearchAuthors() {
+  return useQuery({
+    queryKey: ["search", "authors"],
+    queryFn: async () => (await api.get<{ authors: { id: string; name: string }[] }>("/search/authors")).authors,
+    staleTime: 60_000,
+  });
+}
+
+export function useSavedSearches() {
+  return useQuery({
+    queryKey: ["searches"],
+    queryFn: async () => (await api.get<{ searches: SavedSearch[] }>("/searches")).searches,
+  });
+}
+
 export function useDocumentSearch(f: SearchFilters, enabled = true) {
-  const params = {
-    q: f.q?.trim(),
-    project: f.project,
-    tag: f.tags,
-    type: f.type || undefined,
-    deleted: f.deleted,
-    limit: f.limit ?? 30,
-  };
+  const params = { ...searchParams(f), deleted: f.deleted, limit: f.limit ?? 30 };
   return useInfiniteQuery({
     queryKey: ["search", params],
     queryFn: ({ pageParam }) => api.get<SearchResult>(`/search${qs({ ...params, offset: pageParam || undefined })}`),

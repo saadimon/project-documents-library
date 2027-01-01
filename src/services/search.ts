@@ -68,6 +68,9 @@ export interface SearchFilters {
   author?: string | undefined;
   updatedSince?: string | undefined;
   updatedBefore?: string | undefined;
+  /** Bytes of the latest version's file. */
+  minSize?: number | undefined;
+  maxSize?: number | undefined;
   /** Only soft-deleted documents; needs `project` and editor access to it. */
   deleted?: boolean | undefined;
   limit?: number | undefined;
@@ -144,6 +147,11 @@ function filterConditions(ctx: Ctx, actor: Actor, f: SearchFilters): { where: st
   if (f.updatedBefore) {
     where.push("a.updated_at < ?");
     params.push(f.updatedBefore);
+  }
+  if (f.minSize !== undefined || f.maxSize !== undefined) {
+    where.push(`EXISTS (SELECT 1 FROM document_versions sv WHERE sv.document_id = a.id AND sv.version = a.latest_version
+                        AND sv.size >= ? AND sv.size <= ?)`);
+    params.push(f.minSize ?? 0, f.maxSize ?? Number.MAX_SAFE_INTEGER);
   }
   return { where, params };
 }
@@ -320,4 +328,77 @@ export async function searchDocuments(ctx: Ctx, actor: Actor, f: SearchFilters) 
   const more = rows.length > limit;
   const items = rows.slice(0, limit).map((r) => toItem(ctx, r, r.snippet ? snippetSegments(r.snippet) : null, fts ? "keyword" : undefined));
   return { items, nextOffset: more ? offset + limit : null };
+}
+
+/** Everyone who created a document the person can see, to pick an author to filter by. */
+export function searchAuthors(ctx: Ctx, actor: Actor) {
+  const { where, params } = filterConditions(ctx, actor, {});
+  return all<{ id: string; name: string }>(
+    ctx.db,
+    `SELECT DISTINCT u.id, u.name FROM documents a JOIN projects p ON p.id = a.project_id JOIN users u ON u.id = a.created_by
+     WHERE ${where.join(" AND ")} ORDER BY u.name`,
+    ...params,
+  );
+}
+
+const OTHER_LIMIT = 20;
+
+/** The passage of `text` around its first matching word, with every match marked. */
+function passage(text: string, words: string[]): SnippetSegment[] {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const any = new RegExp(`(${words.join("|")})`, "giu"); // words are letters, digits and "_" only
+  const start = Math.max(0, flat.search(any) - 60);
+  const shown = `${start ? "…" : ""}${flat.slice(start, start + 220)}${flat.length > start + 220 ? "…" : ""}`;
+  return shown
+    .split(any)
+    .map((part, i) => ({ text: part, match: i % 2 === 1 }))
+    .filter((part) => part.text);
+}
+
+/**
+ * What a search finds beside documents: tasks, comments and summaries containing every word
+ * of the query. Each belongs to a document, and only those of documents that searchDocuments
+ * would show for the same filters are looked at, so this can't reveal what that hides.
+ * A plain scan, not an index: these texts are short and there are far fewer of them than
+ * document pages.
+ */
+export function searchOther(ctx: Ctx, actor: Actor, f: SearchFilters) {
+  const words = f.q?.match(/[\p{L}\p{N}_]+/gu) ?? [];
+  if (!words.length) return { tasks: [], comments: [], summaries: [] };
+  const { where, params } = filterConditions(ctx, actor, { ...f, deleted: false });
+  const patterns = words.map((w) => `%${w.replace(/_/g, "\\_")}%`);
+  const find = <T>(select: string, from: string, text: string, order: string) =>
+    all<T & { slug: string; document_title: string; project_slug: string }>(
+      ctx.db,
+      `SELECT ${select}, a.slug, a.title AS document_title, p.slug AS project_slug
+       FROM ${from} JOIN projects p ON p.id = a.project_id
+       WHERE ${[...where, ...words.map(() => `${text} LIKE ? ESCAPE '\\'`)].join(" AND ")} ORDER BY ${order} LIMIT ${OTHER_LIMIT}`,
+      ...params,
+      ...patterns,
+    );
+  const document = (r: { slug: string; document_title: string; project_slug: string }) => ({ project: r.project_slug, slug: r.slug, title: r.document_title });
+
+  const tasks = find<{ id: string; title: string; notes: string; status: string }>(
+    "t.id, t.title, t.notes, t.status",
+    "tasks t JOIN documents a ON a.id = t.document_id",
+    "(t.title || ' ' || t.notes)",
+    "t.updated_at DESC",
+  );
+  const comments = find<{ id: string; body: string; created_at: string; author: string }>(
+    "c.id, c.body, c.created_at, u.name AS author",
+    "comments c JOIN users u ON u.id = c.user_id JOIN documents a ON a.id = c.document_id",
+    "c.body",
+    "c.created_at DESC",
+  );
+  const summaries = find<{ summary: string; description: string }>(
+    "s.summary, s.description",
+    "documents a JOIN document_versions v ON v.document_id = a.id AND v.version = a.latest_version JOIN summaries s ON s.blob_hash = v.blob_hash AND s.status = 'done'",
+    "(s.summary || ' ' || s.description)",
+    "a.updated_at DESC",
+  );
+  return {
+    tasks: tasks.map((t) => ({ id: t.id, status: t.status, snippet: passage(t.notes ? `${t.title}: ${t.notes}` : t.title, words), document: document(t) })),
+    comments: comments.map((c) => ({ id: c.id, author: c.author, createdAt: c.created_at, snippet: passage(c.body, words), document: document(c) })),
+    summaries: summaries.map((r) => ({ snippet: passage([r.summary, r.description].filter(Boolean).join(" "), words), document: document(r) })),
+  };
 }

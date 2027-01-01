@@ -250,6 +250,19 @@ describe("tags and search", () => {
     expect((await bob.get("/api/tags")).body.tags).toEqual([]);
     expect((await bob.get("/api/search?project=billing")).status).toBe(404);
 
+    // Tasks and comments are found through their documents, so they are hidden with them; saved searches are private.
+    expect((await admin.post("/api/projects/billing/documents/invoice-flow/tasks", { title: "Chase the 100% refund_policy sign-off" })).status).toBe(201);
+    expect((await admin.post("/api/projects/billing/documents/invoice-flow/comments", { body: "Legal wants the refund_policy reworded" })).status).toBe(201);
+    const other = (await admin.get("/api/search/other?q=refund_policy")).body;
+    expect([other.tasks.length, other.comments.length]).toEqual([1, 1]);
+    expect(other.tasks[0].snippet.filter((p: any) => p.match)).toEqual([{ text: "refund_policy", match: true }]);
+    expect((await admin.get("/api/search/other?q=refundXpolicy")).body.tasks).toEqual([]); // "_" is not a wildcard
+    expect((await bob.get("/api/search/other?q=refund_policy")).body).toEqual({ tasks: [], comments: [], summaries: [] });
+    const saved = (await admin.post("/api/searches", { name: "Refunds", query: "q=refund" })).body.search;
+    expect((await bob.get("/api/searches")).body.searches).toEqual([]);
+    expect((await bob.delete(`/api/searches/${saved.id}`)).status).toBe(404);
+    expect((await admin.get("/api/searches")).body.searches).toEqual([saved]);
+
     const tags = await admin.get("/api/tags");
     expect(tags.body.tags[0]).toEqual({ name: "client:acme", count: 2 });
     expect((await admin.get("/api/tags?prefix=client")).body.tags).toHaveLength(1);

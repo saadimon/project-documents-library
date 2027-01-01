@@ -12,8 +12,11 @@ function Row({
   showProject,
   tagHref,
   action,
+  find,
 }: {
   a: DocumentSummary;
+  /** The words searched for, to open the document's text at them. */
+  find: string;
   showProject: boolean;
   tagHref: (tag: string) => string;
   action?: (a: DocumentSummary) => React.ReactNode;
@@ -37,6 +40,11 @@ function Row({
           </span>
         </div>
         {a.snippet ? <Snippet parts={a.snippet} /> : a.description && <p className="document-row-desc">{a.description}</p>}
+        {find && !a.deleted && a.snippet?.some((part) => part.match) && (
+          <Link className="small" to={`${documentUrl(a)}?tab=source&find=${encodeURIComponent(find)}`}>
+            Show in the text
+          </Link>
+        )}
         {a.tags.length > 0 && (
           <div className="tag-list">
             {a.tags.map((t) => (
@@ -75,7 +83,7 @@ export function DocumentList({
     <>
       <ul className="document-list">
         {items.map((a) => (
-          <Row key={a.id} a={a} showProject={showProject} tagHref={tagHref} action={action} />
+          <Row key={a.id} a={a} find={filters.q?.trim() ?? ""} showProject={showProject} tagHref={tagHref} action={action} />
         ))}
       </ul>
       {paged && q.hasNextPage && (
