@@ -82,9 +82,9 @@ function InvitesTab() {
   const qc = useQueryClient();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("member");
-  const [created, setCreated] = useState<(Invite & { url: string }) | null>(null);
+  const [created, setCreated] = useState<(Invite & { url: string; emailed: boolean; emailError: string | null }) | null>(null);
   const create = useMutation({
-    mutationFn: () => api.post<Invite & { url: string; token: string }>("/admin/invites", { role, ...(email.trim() ? { email: email.trim() } : {}) }),
+    mutationFn: () => api.post<Invite & { url: string; token: string; emailed: boolean; emailError: string | null }>("/admin/invites", { role, ...(email.trim() ? { email: email.trim() } : {}) }),
     onSuccess: (inv) => {
       setCreated(inv);
       setEmail("");
@@ -115,9 +115,10 @@ function InvitesTab() {
       {created && (
         <div className="callout" role="status">
           <p>
-            <strong>Send this link{created.email ? ` to ${created.email}` : ""}.</strong> It works once and expires {dateTime(created.expiresAt)}. It won't be
-            shown again.
+            <strong>{created.emailed ? `The link was emailed to ${created.email}.` : `Send this link${created.email ? ` to ${created.email}` : ""}.`}</strong> It
+            works once and expires {dateTime(created.expiresAt)}. It won't be shown again.
           </p>
+          {created.emailError && <p className="danger-text">The email couldn't be sent, so pass the link on yourself: {created.emailError}</p>}
           <div className="secret">
             <code>{created.url}</code>
             <CopyButton text={created.url} />

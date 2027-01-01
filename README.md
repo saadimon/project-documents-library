@@ -323,6 +323,36 @@ Deleting a project removes its versions but leaves their files in `blobs/`, beca
 content. Uploads that were never saved are kept for a day, then become unused too. **Admin → System** shows how much is unused and removes it (`pdl cleanup --dry-run`, then `pdl cleanup`).
 Only files that no version references are deleted, so every reference keeps working.
 
+
+## Email
+
+Email is optional. Set an SMTP server and a sender, and restart:
+
+```sh
+SMTP_URL=smtps://user:password@smtp.example.com:465   # smtp:// for port 587 or 25
+MAIL_FROM=Documents <documents@example.com>
+```
+
+Two kinds of mail then always go out, because someone asked for them that moment:
+
+- **Invites.** An invite made for an address is mailed to it. The admin still sees the link, and is told if the
+  mail couldn't be sent.
+- **Password resets.** The sign-in page gets **Forgot your password?**, which mails a link that works once, for an
+  hour. Using it signs the account out everywhere. The page says the same thing whether or not the address has
+  an account.
+
+Everything else is **off until a person turns it on, project by project**, with the **Email** button beside
+**Watch** on a project's page:
+
+- **New documents.** A message when someone else adds a document to the project, or publishes a draft in it,
+  while you watch the project. Turning email on starts watching it.
+- **Task reminders.** One message a day at most, listing the project's open tasks whose assignee is your name
+  exactly and which are due tomorrow, today or were due in the last week. Each due date is reminded of once.
+  Reminders go out from 07:00 by the server's clock.
+
+Nobody is mailed about a project they can no longer open. Messages are plain text. Without `SMTP_URL` none of
+this shows, and an admin passes invite links on by hand as before.
+
 ## Web UI
 
 - **Projects**: every project you can see, plus recently updated documents. Create projects, choose who can see them.
@@ -340,8 +370,8 @@ Only files that no version references are deleted, so every reference keeps work
   documents and comments. Writing `@` and a person's name in a comment (the box offers the people who can open
   the document) tells that person whether they watch or not. What you were told is on the **Notifications** page,
   behind the bell in the top bar, which counts the unread ones. Nobody is told about a document they can't open
-  or about what they did themselves, and a notification disappears with your access to its document. There is
-  no email yet: notifications are read in the app.
+  or about what they did themselves, and a notification disappears with your access to its document. A project's
+  new documents can also come by [email](#email), for those who turn that on.
 - **Summary** above the tabs, and **Summarize** / **Regenerate** for editors (see [Summaries and autofill](#summaries-and-autofill)).
   **Drafts** carry a Draft badge and a Publish button.
 - **Search** across all projects, with highlighted matches. **Tags** shows the shared vocabulary; admins can rename
@@ -479,6 +509,7 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 |---|---|
 | `GET auth/status` | `{ needsSetup, sso }`: needsSetup is true until the first account exists; sso is `{ name }` when single sign-on is configured |
 | `POST auth/register` | `{ email, name, password, inviteToken? }` |
+| `POST auth/forgot` · `POST auth/reset` | `{ email }` mails a reset link (always 204); `{ token, password }` sets the new password once and ends every session |
 | `POST auth/login` · `POST auth/logout` · `GET/PATCH auth/me` | Session |
 | `POST auth/password` | `{ currentPassword, newPassword }`; signs out your other sessions. Accounts without a password set one with an empty `currentPassword` |
 | `GET auth/oidc/start` · `GET auth/oidc/callback` | Browser redirects for single sign-on. `start` takes `returnTo`, `invite`, or `mode=link` to connect the signed-in user |
@@ -490,7 +521,7 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `POST auth/me/providers/:id/models` | `{ apiKey? }`: the models that key, or your saved one, can use there |
 | `GET admin/directory` | Active users (any member), for adding project members |
 | `GET admin/users` · `PATCH admin/users/:id` | Admin: `{ name?, role?, disabled? }` |
-| `GET/POST admin/invites` · `DELETE admin/invites/:id` | Admin: `{ email?, role? }`; returns a one-time `url` |
+| `GET/POST admin/invites` · `DELETE admin/invites/:id` | Admin: `{ email?, role? }`; returns a one-time `url`, and `emailed` when it was mailed to the address |
 | `GET admin/audit?limit&before` | Admin: audit log |
 | `GET admin/system` | Admin: app, Node and SQLite versions; counts; storage use including unreferenced files |
 | `POST admin/storage/cleanup` | Admin: `{ dryRun? }`; deletes files no version references |
@@ -536,7 +567,7 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `PUT/POST projects/:p/documents/:a/tags` · `DELETE …/tags/:tag` | Replace / add / remove tags |
 | `GET/POST projects/:p/documents/:a/shares` · `DELETE …/shares/:id` | Editors: share links `{ version?: number \| null, expiresInDays?: number \| null }` / turn one off |
 | `GET/POST projects/:p/documents/:a/comments` · `PATCH/DELETE …/comments/:id` | Discussion `{ body, version? }`; edit your own; delete your own or, as owner, any |
-| `GET/PUT projects/:p/watch` | Whether you watch the project and, with `?document=`, that document: `{ project, document }`; `PUT { document?, watching }` starts or stops one |
+| `GET/PUT projects/:p/watch` | Whether you watch the project and, with `?document=`, that document, and get the project's email: `{ project, document, email }`; `PUT { document?, watching }` starts or stops one, `PUT { email }` the project's email |
 | `GET projects/:p/documents/:a/people` | The people a comment on the document can name with `@` |
 | `GET notifications` · `POST notifications/read` | Your latest 100 notifications and the `unread` count; mark `{ ids? }` read, or all without `ids` |
 | `GET search` | `q, project, tag (repeatable; all must match), type, author, updatedSince, updatedBefore, deleted, limit, offset` |

@@ -11,6 +11,7 @@ import { closeLiveStreams } from "./services/live.js";
 import { embeddingsEnabled, startEmbeddingIndexer } from "./services/embeddings.js";
 import { detectTools, startExtractor } from "./services/extract.js";
 import { purgeExpiredOAuth } from "./services/oauth.js";
+import { startReminders } from "./services/reminders.js";
 import { startSummarizer } from "./services/summaries.js";
 import { purgeExpiredUploads } from "./services/uploads.js";
 import { purgeExpiredSessions } from "./services/users.js";
@@ -49,6 +50,8 @@ const stopSummarizer = startSummarizer(ctx);
 console.log(`Summaries: ${config.llm ? `${config.llm.model}${config.llm.visionModel !== config.llm.model ? ` and ${config.llm.visionModel}` : ""} at ${config.llm.url}` : "local model off (LLM_URL unset)"}; people's own Claude keys and MCP always available`);
 const stopBoardSync = startBoardSync(ctx);
 if (config.boardUrl) console.log(`Task board: ${config.boardUrl}`);
+const stopReminders = startReminders(ctx);
+console.log(`Email: ${config.mail ? `from ${config.mail.from}` : "off (SMTP_URL unset)"}`);
 
 function shutdown(signal: string) {
   console.log(`${signal} received, shutting down`);
@@ -56,6 +59,7 @@ function shutdown(signal: string) {
   stopExtractor();
   stopSummarizer();
   stopBoardSync();
+  stopReminders();
   closeLiveStreams();
   let open = 2;
   const done = () => {

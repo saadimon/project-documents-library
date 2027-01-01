@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import * as comments from "../../services/comments.js";
-import { mentionable, setWatching, watching } from "../../services/notifications.js";
+import { mentionable, setProjectEmail, setWatching, watching } from "../../services/notifications.js";
 import type { Ctx } from "../../services/context.js";
 import { actorOf, type Env } from "../env.js";
 import { body, query } from "../validate.js";
@@ -38,12 +38,18 @@ export function commentRoutes(ctx: Ctx) {
     c.json({ people: mentionable(ctx, actorOf(c), c.req.param("project"), c.req.param("document")) }),
   );
 
-  /** Whether the person watches the project and, with `document`, that document; PUT changes one of the two. */
+  /**
+   * Whether the person watches the project and, with `document`, that document, and gets the
+   * project's email. PUT changes one: `watching` for the project or the document named, or
+   * `email` for the project.
+   */
   const which = z.object({ document: z.string().max(100).optional() });
   app.get("/:project/watch", (c) => c.json(watching(ctx, actorOf(c), c.req.param("project"), query(c, which).document)));
   app.put("/:project/watch", async (c) => {
-    const input = await body(c, which.extend({ watching: z.boolean() }));
-    return c.json(setWatching(ctx, actorOf(c), c.req.param("project"), input.document, input.watching));
+    const input = await body(c, which.extend({ watching: z.boolean().optional(), email: z.boolean().optional() }));
+    const project = c.req.param("project");
+    if (input.email !== undefined) return c.json(setProjectEmail(ctx, actorOf(c), project, input.email));
+    return c.json(setWatching(ctx, actorOf(c), project, input.document, input.watching ?? true));
   });
 
   return app;

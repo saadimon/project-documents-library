@@ -97,7 +97,7 @@ describe("comments", () => {
     const { client: outsider } = await addUser(env.app, admin, "omar@example.com");
     await admin.put(`/api/projects/site/members/${user.id}`, { role: "viewer" });
     expect((await outsider.put("/api/projects/site/watch", { watching: true })).status).toBe(404);
-    expect((await watcher.put("/api/projects/site/watch", { document: "page", watching: true })).body).toEqual({ project: false, document: true });
+    expect((await watcher.put("/api/projects/site/watch", { document: "page", watching: true })).body).toEqual({ project: false, document: true, email: null });
 
     await admin.put(A, { type: "html", content: "<h1>v2</h1>" });
     // Naming someone outside the project tells them nothing, and nobody is told of their own comment.

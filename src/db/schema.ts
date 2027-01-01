@@ -550,4 +550,24 @@ export const migrations: string[] = [
   CREATE INDEX notifications_user ON notifications(user_id, created_at);
   CREATE INDEX notifications_comment ON notifications(comment_id);
   `,
+
+  // 22: Email. A password reset is a one-hour, single-use link mailed to the account's
+  // address. Other mail is asked for project by project: a row in project_emails is a person
+  // who wants a project's news and task reminders by email. A task remembers which due date
+  // it was last reminded for, so each date is reminded of once.
+  `
+  CREATE TABLE password_resets (
+    token_hash TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE project_emails (
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, project_id)
+  );
+  ALTER TABLE tasks ADD COLUMN reminded_for TEXT;
+  `,
 ];

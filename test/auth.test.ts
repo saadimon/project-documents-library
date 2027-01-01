@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { outbox } from "../src/services/mail.js";
+import { sendReminders } from "../src/services/reminders.js";
 import { addUser, Client, makeApp, PASSWORD, setupAdmin } from "./helpers.js";
 
 let env: ReturnType<typeof makeApp>;
@@ -163,5 +165,53 @@ describe("user management", () => {
 
     const audit = await admin.get("/api/admin/audit");
     expect(audit.body.entries.map((e: any) => e.action)).toContain("user.update");
+  });
+});
+
+describe("email", () => {
+  it("mails a single-use reset link without telling addresses apart; other mail goes only to who asked, about what they can open", async () => {
+    env.cleanup();
+    env = makeApp({ mail: { url: "memory:", from: "library@example.com" } });
+    outbox.length = 0;
+    const sent = () => new Promise((r) => setTimeout(r, 10)).then(() => outbox.map((m) => `${m.to}: ${m.subject}`));
+    const { client: admin } = await setupAdmin(env.app);
+    const { client: bob, user } = await addUser(env.app, admin, "bob@example.com");
+    const anon = new Client(env.app);
+    expect(await sent()).toEqual(["bob@example.com: Admin invited you to the Project Documents Library"]);
+    outbox.length = 0;
+
+    expect((await anon.post("/api/auth/forgot", { email: "nobody@example.com" })).status).toBe(204);
+    expect(await sent()).toEqual([]);
+    expect((await anon.post("/api/auth/forgot", { email: "bob@example.com" })).status).toBe(204);
+    expect(await sent()).toEqual(["bob@example.com: Set a new password"]);
+    const token = decodeURIComponent(/token=(\S+)/.exec(outbox[0]!.text)![1]!);
+    const reset = (t: string) => anon.post("/api/auth/reset", { token: t, password: "a brand new password" });
+    expect((await reset("car_wrong")).status).toBe(400);
+    expect((await reset(token)).status).toBe(204);
+    // The link works once, and the sessions from before are gone.
+    expect((await reset(token)).status).toBe(400);
+    expect((await bob.get("/api/auth/me")).status).toBe(401);
+    expect((await bob.post("/api/auth/login", { email: "bob@example.com", password: "a brand new password" })).status).toBe(200);
+
+    // A project's email is off until its reader asks for it.
+    outbox.length = 0;
+    await admin.post("/api/projects", { name: "Garden" });
+    await admin.put(`/api/projects/garden/members/${user.id}`, { role: "viewer" });
+    await admin.put("/api/projects/garden/documents/plan", { content: "Plan", type: "text" });
+    const task = { title: "Order bulbs", assignee: "Bob", dueDate: new Date().toLocaleDateString("en-CA") };
+    await admin.post("/api/projects/garden/documents/plan/tasks", task);
+    expect(await sendReminders(env.ctx)).toBe(0);
+    expect((await bob.put("/api/projects/garden/watch", { email: true })).body).toMatchObject({ project: true, email: true });
+    expect(await sendReminders(env.ctx)).toBe(1);
+    expect(await sendReminders(env.ctx)).toBe(0);
+    await admin.put("/api/projects/garden/documents/beds", { content: "Beds", type: "text" });
+    expect(await sent()).toEqual(["bob@example.com: Task due today: Order bulbs", 'bob@example.com: Admin added "beds" to Garden']);
+
+    // Out of the project, nothing more arrives.
+    await admin.delete(`/api/projects/garden/members/${user.id}`);
+    await admin.put("/api/projects/garden/documents/pond", { content: "Pond", type: "text" });
+    await admin.post("/api/projects/garden/documents/plan/tasks", { ...task, title: "Dig" });
+    expect(await sendReminders(env.ctx)).toBe(0);
+    expect(await sent()).toHaveLength(2);
   });
 });

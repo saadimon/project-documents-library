@@ -38,7 +38,7 @@ export function adminRoutes(ctx: Ctx) {
 
   app.post("/invites", async (c) => {
     const input = await body(c, z.object({ email: z.email().optional(), role: role.default("member") }));
-    return c.json(users.createInvite(ctx, actorOf(c), input), 201);
+    return c.json(await users.createInvite(ctx, actorOf(c), input), 201);
   });
 
   app.delete("/invites/:id", (c) => {

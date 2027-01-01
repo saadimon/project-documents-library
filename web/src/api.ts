@@ -114,6 +114,8 @@ export interface AuthStatus {
   needsSetup: boolean;
   /** Set when single sign-on is configured: the provider's display name. */
   sso: { name: string } | null;
+  /** Whether this server can send email, and so reset a forgotten password. */
+  email: boolean;
 }
 
 /** Starts single sign-on: a full-page navigation, since the provider's login page takes over. */

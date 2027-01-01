@@ -6,6 +6,7 @@ import { AppError } from "../../lib/errors.js";
 import * as claude from "../../services/claude-keys.js";
 import * as providers from "../../services/providers.js";
 import * as oidc from "../../services/oidc.js";
+import { mailEnabled } from "../../services/mail.js";
 import * as users from "../../services/users.js";
 import { actorOf, SESSION_COOKIE, type C, type Env } from "../env.js";
 import { clientIp, RateLimiter } from "../middleware.js";
@@ -31,7 +32,7 @@ export function authRoutes(ctx: Ctx) {
 
   /** Whether the workspace still needs its first (admin) account. */
   app.get("/status", (c) =>
-    c.json({ needsSetup: users.userCount(ctx) === 0, sso: ctx.config.oidc ? { name: ctx.config.oidc.name } : null }),
+    c.json({ needsSetup: users.userCount(ctx) === 0, sso: ctx.config.oidc ? { name: ctx.config.oidc.name } : null, email: mailEnabled(ctx) }),
   );
 
   app.post("/register", async (c) => {
@@ -58,6 +59,22 @@ export function authRoutes(ctx: Ctx) {
     limiter.reset(key);
     startSession(c, token);
     return c.json({ user });
+  });
+
+  /** Mails a link to set a new password. The answer is the same whether or not the address has an account. */
+  app.post("/forgot", async (c) => {
+    const input = await body(c, z.object({ email }));
+    limiter.hit(`forgot:${clientIp(c, ctx.config.trustProxy)}`);
+    limiter.hit(`forgot:${input.email.toLowerCase()}`);
+    users.requestPasswordReset(ctx, input.email);
+    return c.body(null, 204);
+  });
+
+  app.post("/reset", async (c) => {
+    const input = await body(c, z.object({ token: z.string().min(1).max(200), password }));
+    limiter.hit(`reset:${clientIp(c, ctx.config.trustProxy)}`);
+    await users.resetPassword(ctx, input.token, input.password);
+    return c.body(null, 204);
   });
 
   app.post("/logout", (c) => {

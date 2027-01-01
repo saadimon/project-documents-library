@@ -11,9 +11,11 @@
 import { now } from "../db/index.js";
 import { all, one, run } from "../db/query.js";
 import { newId } from "../lib/crypto.js";
+import { badRequest } from "../lib/errors.js";
 import type { Actor, Ctx } from "./context.js";
 import { loadDocument, type DocumentRow } from "./documents.js";
 import { notificationsChanged } from "./live.js";
+import { mailEnabled, sendMail, signature } from "./mail.js";
 import { draftParams, draftVisibleSql, loadProject, VISIBLE_SQL, visibleParams } from "./projects.js";
 import { requireWritable } from "./users.js";
 
@@ -28,7 +30,7 @@ type Kind = "document" | "version" | "comment" | "mention";
  * People who can open document `d` of project `p` right now, over the aliases u, p and d:
  * the same rules as accessFor and canSeeDraft, for many people at once.
  */
-const CAN_OPEN = `u.disabled = 0
+export const CAN_OPEN = `u.disabled = 0
   AND (u.role = 'admin' OR p.visibility = 'workspace' OR EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.user_id = u.id))
   AND (d.draft = 0 OR d.created_by = u.id OR u.role = 'admin')`;
 
@@ -39,14 +41,35 @@ interface Person {
 
 // ---------------------------------------------------------------------- watching
 
-/** Whether the person watches this project and, when one is named, this document. */
+/**
+ * Whether the person watches this project and, when one is named, this document; and whether
+ * they asked for the project's email (`email` is null when this server sends none).
+ */
 export function watching(ctx: Ctx, actor: Actor, projectSlug: string, slug?: string) {
   const { project } = loadProject(ctx, actor, projectSlug);
   const document = slug ? loadDocument(ctx, actor, projectSlug, slug).document : null;
   return {
     project: !!one(ctx.db, "SELECT 1 FROM project_watches WHERE user_id = ? AND project_id = ?", actor.user.id, project.id),
     document: !!document && !!one(ctx.db, "SELECT 1 FROM document_watches WHERE user_id = ? AND document_id = ?", actor.user.id, document.id),
+    email: mailEnabled(ctx) ? !!one(ctx.db, "SELECT 1 FROM project_emails WHERE user_id = ? AND project_id = ?", actor.user.id, project.id) : null,
   };
+}
+
+/**
+ * Turns a project's email on or off for the person. It is off until asked for. On, they are
+ * mailed about documents other people add to the project while they watch it, and reminded
+ * of its tasks due in their name. Turning it on starts watching the project, since that is
+ * what the document mail follows.
+ */
+export function setProjectEmail(ctx: Ctx, actor: Actor, projectSlug: string, on: boolean) {
+  requireWritable(actor);
+  if (!mailEnabled(ctx)) throw badRequest("Email isn't set up on this server");
+  const { project } = loadProject(ctx, actor, projectSlug);
+  if (on) {
+    run(ctx.db, "INSERT OR IGNORE INTO project_emails (user_id, project_id, created_at) VALUES (?, ?, ?)", actor.user.id, project.id, now());
+    run(ctx.db, "INSERT OR IGNORE INTO project_watches (user_id, project_id, created_at) VALUES (?, ?, ?)", actor.user.id, project.id, now());
+  } else run(ctx.db, "DELETE FROM project_emails WHERE user_id = ? AND project_id = ?", actor.user.id, project.id);
+  return watching(ctx, actor, projectSlug);
 }
 
 /** Starts or stops watching a project, or one document of it. Anyone who can see it may. */
@@ -120,6 +143,7 @@ export function notify(
   );
   const named = event.comment ? mentionedIn(event.comment.body, people) : new Set<string>();
   const ts = now();
+  const told: string[] = [];
   for (const p of people) {
     const kind: Kind | null = named.has(p.id) ? "mention" : watchers.has(p.id) && !event.comment?.edited ? event.kind : null;
     if (!kind) continue;
@@ -138,8 +162,39 @@ export function notify(
       ts,
     );
     notificationsChanged(p.id);
+    told.push(p.id);
   }
+  if (event.kind === "document" && told.length) mailNewDocument(ctx, actor, document, told);
   run(ctx.db, "DELETE FROM notifications WHERE created_at < ?", new Date(Date.now() - KEEP_DAYS * 86_400_000).toISOString());
+}
+
+/**
+ * Mails those of `told` who asked for the project's email about a document someone else
+ * added. Sent a moment later, outside the save that caused it, and only if that save stood.
+ */
+function mailNewDocument(ctx: Ctx, actor: Actor, document: DocumentRow, told: string[]): void {
+  if (!mailEnabled(ctx)) return;
+  setImmediate(() => {
+    try {
+      const to = all<{ email: string; project: string; name: string }>(
+        ctx.db,
+        `SELECT u.email, p.slug AS project, p.name FROM project_emails e JOIN users u ON u.id = e.user_id
+         JOIN documents d ON d.id = ? JOIN projects p ON p.id = d.project_id
+         WHERE e.project_id = d.project_id AND d.deleted_at IS NULL AND u.id IN (${told.map(() => "?").join(", ")})`,
+        document.id,
+        ...told,
+      );
+      for (const r of to) {
+        void sendMail(ctx, {
+          to: r.email,
+          subject: `${actor.user.name} added "${document.title}" to ${r.name}`,
+          text: `${actor.user.name} added a document to ${r.name}, a project you watch:\n\n${document.title}\n${ctx.config.baseUrl}/p/${r.project}/d/${document.slug}\n\nYou get this because email is on for the project. Turn it off with the Email button on the project's page.${signature(ctx)}`,
+        }).catch((err: Error) => console.warn(`Couldn't send mail about a new document: ${err.message}`));
+      }
+    } catch (err) {
+      console.warn(`Couldn't send mail about a new document: ${(err as Error).message}`); // the database closed meanwhile
+    }
+  });
 }
 
 // ------------------------------------------------------------------------ reading

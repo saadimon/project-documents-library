@@ -5,6 +5,8 @@ import { Button } from "./ui";
 interface Watching {
   project: boolean;
   document: boolean;
+  /** Whether the project's email is on for this person; null when the server sends none. */
+  email: boolean | null;
 }
 
 /**
@@ -21,6 +23,10 @@ export function WatchButton({ project, document }: { project: string; document?:
     mutationFn: () => api.put<Watching>(path, { document, watching: !on }),
     onSuccess: (next) => qc.setQueryData(key, next),
   });
+  const email = useMutation({
+    mutationFn: () => api.put<Watching>(path, { email: !state.data?.email }),
+    onSuccess: (next) => qc.setQueryData(key, next),
+  });
   if (!state.data) return null;
   // A watched project already covers its documents.
   const covered = !!document && state.data.project && !state.data.document;
@@ -32,8 +38,25 @@ export function WatchButton({ project, document }: { project: string; document?:
         ? "Hear about new versions of this document and comments on it"
         : "Hear about new documents, new versions and comments in this project";
   return (
-    <Button aria-pressed={!!on} title={title} busy={toggle.isPending} onClick={() => toggle.mutate()}>
-      {on ? "Watching" : covered ? "Watching project" : "Watch"}
-    </Button>
+    <>
+      {/* Email is asked for project by project, and is off until then. */}
+      {!document && state.data.email !== null && (
+        <Button
+          aria-pressed={state.data.email}
+          title={
+            state.data.email
+              ? "Stop this project's email"
+              : "Also email me: documents other people add here while I watch, and reminders of tasks due in my name"
+          }
+          busy={email.isPending}
+          onClick={() => email.mutate()}
+        >
+          {state.data.email ? "Email on" : "Email off"}
+        </Button>
+      )}
+      <Button aria-pressed={!!on} title={title} busy={toggle.isPending} onClick={() => toggle.mutate()}>
+        {on ? "Watching" : covered ? "Watching project" : "Watch"}
+      </Button>
+    </>
   );
 }

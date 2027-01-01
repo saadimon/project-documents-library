@@ -10,6 +10,7 @@ import {
 } from "../lib/crypto.js";
 import { AppError, badRequest, conflict, forbidden, notFound, unauthorized } from "../lib/errors.js";
 import { audit } from "./audit.js";
+import { mailEnabled, sendMail, signature } from "./mail.js";
 import { publicUser, type Actor, type Ctx, type UserRole, type UserRow } from "./context.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -208,6 +209,62 @@ export async function changePassword(
   });
 }
 
+const RESET_TTL_MS = 60 * 60 * 1000;
+
+/**
+ * Mails a link to set a new password, good for an hour, to the account with this address.
+ * Says nothing about whether there is one: the answer is the same either way, and the mail
+ * is sent after it, so neither the reply nor its timing tells an address apart.
+ */
+export function requestPasswordReset(ctx: Ctx, email: string): void {
+  if (!mailEnabled(ctx)) throw new AppError(400, "no_email", "Email isn't set up on this server. Ask an admin to reset your password.");
+  run(ctx.db, "DELETE FROM password_resets WHERE expires_at < ?", now());
+  const user = one<UserRow>(ctx.db, "SELECT * FROM users WHERE email = ? AND disabled = 0", email.trim());
+  if (!user) return;
+  const value = newSecret("car");
+  // One link at a time: asking again makes the earlier one useless.
+  run(ctx.db, "DELETE FROM password_resets WHERE user_id = ?", user.id);
+  run(
+    ctx.db,
+    "INSERT INTO password_resets (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+    hashSecret(value),
+    user.id,
+    new Date(Date.now() + RESET_TTL_MS).toISOString(),
+    now(),
+  );
+  audit(ctx, { user }, "user.password_reset_request", "user", user.id);
+  void sendMail(ctx, {
+    to: user.email,
+    subject: "Set a new password",
+    text: `Hello ${user.name},\n\nSomeone asked to reset the password for this address. To choose a new one, open this link within an hour:\n\n${ctx.config.baseUrl}/reset?token=${encodeURIComponent(value)}\n\nIf that wasn't you, ignore this message: your password stays as it is.${signature(ctx)}`,
+  }).catch((err: Error) => console.warn(`Couldn't send a password reset: ${err.message}`));
+}
+
+/** Sets a new password with a mailed link, once, and signs the account out everywhere. */
+export async function resetPassword(ctx: Ctx, token: string, password: string): Promise<void> {
+  const find = () =>
+    one<{ user_id: string }>(
+      ctx.db,
+      "SELECT r.user_id FROM password_resets r JOIN users u ON u.id = r.user_id WHERE r.token_hash = ? AND r.expires_at > ? AND u.disabled = 0",
+      hashSecret(token),
+      now(),
+    );
+  const invalid = () => new AppError(400, "invalid_reset", "This link is invalid, expired or already used. Ask for a new one.");
+  if (!find()) throw invalid();
+  assertPasswordPolicy(password);
+  const hash = await hashPassword(password);
+  transaction(ctx.db, () => {
+    // Looked up again: two requests with one link must not both get through.
+    const reset = find();
+    if (!reset) throw invalid();
+    const user = one<UserRow>(ctx.db, "SELECT * FROM users WHERE id = ?", reset.user_id)!;
+    run(ctx.db, "UPDATE users SET password_hash = ? WHERE id = ?", hash, user.id);
+    run(ctx.db, "DELETE FROM password_resets WHERE user_id = ?", user.id);
+    run(ctx.db, "DELETE FROM sessions WHERE user_id = ?", user.id);
+    audit(ctx, { user }, "user.password_reset", "user", user.id);
+  });
+}
+
 // ------------------------------------------------------------------- API tokens
 
 interface TokenRow {
@@ -317,7 +374,11 @@ function publicInvite(i: InviteRow) {
   };
 }
 
-export function createInvite(ctx: Ctx, actor: Actor, input: { email?: string | undefined; role: UserRole }) {
+/**
+ * Creates an invite link. When it is for an address and email is set up, the link is mailed
+ * there too; `emailed` says whether that worked, and the link is returned either way.
+ */
+export async function createInvite(ctx: Ctx, actor: Actor, input: { email?: string | undefined; role: UserRole }) {
   requireAdmin(actor);
   requireWritable(actor);
   const value = newSecret("cai");
@@ -344,11 +405,22 @@ export function createInvite(ctx: Ctx, actor: Actor, input: { email?: string | u
     row.created_at,
   );
   audit(ctx, actor, "invite.create", "invite", row.id, { email: row.email, role: row.role });
-  return {
-    ...publicInvite(row),
-    token: value,
-    url: `${ctx.config.baseUrl}/register?invite=${encodeURIComponent(value)}`,
-  };
+  const url = `${ctx.config.baseUrl}/register?invite=${encodeURIComponent(value)}`;
+  let emailed = false;
+  let emailError: string | null = null;
+  if (row.email && mailEnabled(ctx)) {
+    try {
+      await sendMail(ctx, {
+        to: row.email,
+        subject: `${actor.user.name} invited you to the Project Documents Library`,
+        text: `${actor.user.name} invited you to their document library. To make your account, open this link:\n\n${url}\n\nIt works once, until ${row.expires_at.slice(0, 10)}.${signature(ctx)}`,
+      });
+      emailed = true;
+    } catch (err) {
+      emailError = (err as Error).message;
+    }
+  }
+  return { ...publicInvite(row), token: value, url, emailed, emailError };
 }
 
 export function listInvites(ctx: Ctx, actor: Actor) {

@@ -8,7 +8,7 @@ import { useLiveUpdates } from "./live";
 import { useAuthStatus, useMe, useNotifications } from "./queries";
 import { AdminPage } from "./pages/Admin";
 import { DocumentPage } from "./pages/Document";
-import { LoginPage, RegisterPage, SetupPage } from "./pages/Auth";
+import { ForgotPage, LoginPage, RegisterPage, ResetPage, SetupPage } from "./pages/Auth";
 import { HomePage } from "./pages/Home";
 import { NotificationsPage } from "./pages/Notifications";
 import { ProjectPage } from "./pages/Project";
@@ -131,6 +131,8 @@ export function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/setup" element={<SetupPage />} />
       <Route path="/register" element={<RegisterPage />} />
+      <Route path="/forgot" element={<ForgotPage />} />
+      <Route path="/reset" element={<ResetPage />} />
       <Route element={<RequireAuth />}>
         <Route path="/oauth/authorize" element={<OAuthAuthorizePage />} />
         <Route element={<Layout />}>

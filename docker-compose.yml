@@ -17,6 +17,9 @@ services:
       PREVIEW_URL: ${PREVIEW_URL:-http://localhost:8081}
       # Set to 1 behind a reverse proxy, so sign-in rate limits see visitors' addresses.
       TRUST_PROXY: ${TRUST_PROXY:-}
+      # Email for invites, password resets and the project email people ask for (see README "Email").
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-}
       # Single sign-on with any OpenID Connect provider (see README "Single sign-on").
       OIDC_ISSUER: ${OIDC_ISSUER:-}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}

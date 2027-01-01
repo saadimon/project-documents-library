@@ -89,6 +89,11 @@ export function LoginPage() {
           Sign in
         </Button>
       </form>
+      {status.data?.email && (
+        <p className="small">
+          <Link to="/forgot">Forgot your password?</Link>
+        </p>
+      )}
       <p className="muted small">New here? Ask a workspace admin for an invite link.</p>
     </AuthCard>
   );
@@ -155,6 +160,67 @@ export function RegisterPage() {
     <AuthCard title="Join the workspace" intro="You've been invited. Create your account to continue.">
       {status.data?.sso && <SsoButton label={`Continue with ${status.data.sso.name}`} params={{ invite }} />}
       <RegisterForm inviteToken={invite} submitLabel="Create account" />
+    </AuthCard>
+  );
+}
+
+/** Asks for a link to set a new password. Says the same thing whether or not the address has an account. */
+export function ForgotPage() {
+  const [email, setEmail] = useState("");
+  const ask = useMutation({ mutationFn: () => api.post("/auth/forgot", { email }) });
+  return (
+    <AuthCard title="Forgot your password?" intro="Enter your account's email address and we'll send a link to choose a new password.">
+      {ask.isSuccess ? (
+        <p role="status">If {email} has an account here, a link is on its way. It works for an hour.</p>
+      ) : (
+        <form
+          className="form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            ask.mutate();
+          }}
+        >
+          <Field label="Email">
+            {(id) => <input id={id} className="input" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus />}
+          </Field>
+          <ErrorBox error={ask.error} />
+          <Button variant="primary" type="submit" busy={ask.isPending} className="btn-block">
+            Send the link
+          </Button>
+        </form>
+      )}
+      <Link to="/login">Back to sign in</Link>
+    </AuthCard>
+  );
+}
+
+/** Where a mailed reset link lands: choose the new password. */
+export function ResetPage() {
+  const token = useSearchParams()[0].get("token") ?? "";
+  const [password, setPassword] = useState("");
+  const reset = useMutation({ mutationFn: () => api.post("/auth/reset", { token, password }) });
+  return (
+    <AuthCard title="Choose a new password">
+      {reset.isSuccess ? (
+        <p role="status">Your password is changed, and you were signed out everywhere else.</p>
+      ) : (
+        <form
+          className="form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            reset.mutate();
+          }}
+        >
+          <Field label="New password" hint="At least 8 characters.">
+            {(id) => <input id={id} className="input" type="password" autoComplete="new-password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />}
+          </Field>
+          <ErrorBox error={reset.error} />
+          <Button variant="primary" type="submit" busy={reset.isPending} className="btn-block">
+            Set password
+          </Button>
+        </form>
+      )}
+      <Link to="/login">{reset.isSuccess ? "Sign in" : "Back to sign in"}</Link>
     </AuthCard>
   );
 }

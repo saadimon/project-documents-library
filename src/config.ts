@@ -51,6 +51,11 @@ export interface Config {
    * address with their tokens. null: no board sync.
    */
   boardUrl: string | null;
+  /**
+   * The SMTP server mail is sent through, as a URL (smtps://user:password@host:465), and the
+   * address it comes from. null: no email, and invites, password resets and reminders by mail are off.
+   */
+  mail: { url: string; from: string } | null;
   /** The hosted model providers people can add their own keys for. Not an env setting: tests swap it for a stand-in. */
   providers: LlmProvider[];
 }
@@ -89,6 +94,15 @@ function oidcConfig(): Config["oidc"] {
   // Issuers are compared exactly with the ID token's iss claim, so keep the value as given
   // apart from a trailing slash, which providers disagree on.
   return { issuer: url("OIDC_ISSUER", issuer), clientId, clientSecret, name: str("OIDC_NAME") ?? "SSO" };
+}
+
+function mailConfig(): Config["mail"] {
+  const smtp = str("SMTP_URL");
+  if (!smtp) return null;
+  const from = str("MAIL_FROM");
+  if (!from) throw new Error("SMTP_URL needs MAIL_FROM, the address mail is sent from");
+  if (!/^smtps?:\/\//.test(smtp)) throw new Error("SMTP_URL must start with smtp:// or smtps://");
+  return { url: smtp, from };
 }
 
 function llmConfig(): Config["llm"] {
@@ -148,6 +162,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       : null,
     llm: llmConfig(),
     oidc: oidcConfig(),
+    mail: mailConfig(),
     boardUrl: str("BOARD_URL") ? url("BOARD_URL", str("BOARD_URL")!) : null,
     providers: LLM_PROVIDERS,
     webDir: path.resolve(str("WEB_DIR") ?? path.join(here, "web")),
