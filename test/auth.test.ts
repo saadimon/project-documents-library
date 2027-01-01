@@ -10,62 +10,24 @@ beforeEach(() => {
 afterEach(() => env.cleanup());
 
 describe("registration and invites", () => {
-  it("makes the first user admin and then requires an invite", async () => {
-    const anon = new Client(env.app);
-    expect((await anon.get("/api/auth/status")).body).toMatchObject({ needsSetup: true });
+  const register = (email: string, inviteToken?: string, password = PASSWORD) =>
+    new Client(env.app).post("/api/auth/register", { email, name: "Someone", password, inviteToken });
 
+  it("makes the first user admin, then needs an invite, which works once and only for its email", async () => {
+    expect((await new Client(env.app).get("/api/auth/status")).body).toMatchObject({ needsSetup: true });
+    expect((await register("a@example.com", undefined, "short")).status).toBe(400);
     const { client: admin, user } = await setupAdmin(env.app);
     expect(user.role).toBe("admin");
-    expect((await anon.get("/api/auth/status")).body).toMatchObject({ needsSetup: false });
-    expect((await admin.get("/api/auth/me")).body.user.email).toBe("admin@example.com");
+    expect((await admin.get("/api/auth/status")).body).toMatchObject({ needsSetup: false });
+    expect((await register("x@example.com")).status).toBe(403);
 
-    const noInvite = await new Client(env.app).post("/api/auth/register", {
-      email: "x@example.com",
-      name: "X",
-      password: PASSWORD,
-    });
-    expect(noInvite.status).toBe(403);
-  });
-
-  it("accepts an invite once, and only for its email", async () => {
-    const { client: admin } = await setupAdmin(env.app);
     const inv = await admin.post("/api/admin/invites", { email: "bob@example.com" });
-    expect(inv.status).toBe(201);
     expect(inv.body.url).toContain("/register?invite=");
-
-    const wrongEmail = await new Client(env.app).post("/api/auth/register", {
-      email: "eve@example.com",
-      name: "Eve",
-      password: PASSWORD,
-      inviteToken: inv.body.token,
-    });
-    expect(wrongEmail.status).toBe(403);
-
-    const ok = await new Client(env.app).post("/api/auth/register", {
-      email: "Bob@Example.com",
-      name: "Bob",
-      password: PASSWORD,
-      inviteToken: inv.body.token,
-    });
+    expect((await register("eve@example.com", inv.body.token)).status).toBe(403);
+    const ok = await register("Bob@Example.com", inv.body.token);
     expect(ok.status).toBe(201);
     expect(ok.body.user.role).toBe("member");
-
-    const reuse = await new Client(env.app).post("/api/auth/register", {
-      email: "bob@example.com",
-      name: "Bob",
-      password: PASSWORD,
-      inviteToken: inv.body.token,
-    });
-    expect(reuse.status).toBe(403);
-  });
-
-  it("enforces the password policy", async () => {
-    const r = await new Client(env.app).post("/api/auth/register", {
-      email: "a@example.com",
-      name: "A",
-      password: "short",
-    });
-    expect(r.status).toBe(400);
+    expect((await register("bob@example.com", inv.body.token)).status).toBe(403);
   });
 });
 

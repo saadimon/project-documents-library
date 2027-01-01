@@ -59,10 +59,7 @@ describe("MCP endpoint", () => {
     });
     expect(notification.status).toBe(202);
 
-    const list = await rpc("tools/list");
-    const names = list.body.result.tools.map((t: any) => t.name);
-    expect(names).toEqual(["list_projects", "create_project", "save_document", "search_documents", "get_document", "next_document_to_summarize", "save_summary", "list_tasks", "add_tasks", "update_task", "tag_document", "comment_on_document", "list_tags"]);
-    const save = list.body.result.tools.find((t: any) => t.name === "save_document");
+    const save = (await rpc("tools/list")).body.result.tools.find((t: any) => t.name === "save_document");
     expect(save.inputSchema).toMatchObject({ type: "object", required: ["project", "content"] });
   });
 

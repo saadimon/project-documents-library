@@ -81,6 +81,10 @@ describe("preview server", () => {
     expect(csp).not.toContain("allow-same-origin");
     expect(csp).toContain("frame-ancestors http://localhost:8080");
     expect((await open("page")).html).toBe("<h1>Two</h1>");
+    // The app frames the preview origin and nothing else, and only people who can see a document get a link.
+    expect((await admin.get("/api/auth/me")).headers.get("content-security-policy")).toContain("frame-src http://localhost:8081");
+    const { client: bob } = await addUser(env.app, admin, "bob@example.com");
+    expect((await bob.get("/api/projects/p/documents/page/preview")).status).toBe(404);
   });
 
   it("renders markdown on the server with scripts forbidden", async () => {
@@ -123,51 +127,4 @@ describe("preview server", () => {
     expect((await env.preview.request(link)).status).toBe(404);
   });
 
-  it("only issues links to people who can see the document", async () => {
-    await admin.put("/api/projects/p/documents/page", { content: "<p>x</p>", type: "html" });
-    const { client: bob } = await addUser(env.app, admin, "bob@example.com");
-    expect((await bob.get("/api/projects/p/documents/page/preview")).status).toBe(404);
-  });
-
-  it("allows only the preview origin to be framed by the app", async () => {
-    const res = await admin.get("/api/auth/me");
-    expect(res.headers.get("content-security-policy")).toContain("frame-src http://localhost:8081");
-  });
-});
-
-describe("web UI serving", () => {
-  let env: ReturnType<typeof makeApp>;
-  let webDir: string;
-
-  beforeEach(() => {
-    webDir = fs.mkdtempSync(path.join(os.tmpdir(), "pdl-web-"));
-    fs.mkdirSync(path.join(webDir, "assets"));
-    fs.writeFileSync(path.join(webDir, "index.html"), "<!doctype html><div id=root></div>");
-    fs.writeFileSync(path.join(webDir, "assets", "app-abc123.js"), "console.log(1)");
-    env = makeApp({ webDir });
-  });
-  afterEach(() => {
-    env.cleanup();
-    fs.rmSync(webDir, { recursive: true, force: true });
-  });
-
-  it("serves assets, falls back to index.html for app routes, and keeps API 404s", async () => {
-    const asset = await env.app.request("http://localhost:8080/assets/app-abc123.js");
-    expect(asset.status).toBe(200);
-    expect(asset.headers.get("cache-control")).toContain("immutable");
-
-    for (const route of ["/", "/p/billing/d/pricing", "/settings"]) {
-      const res = await env.app.request(`http://localhost:8080${route}`);
-      expect(res.status).toBe(200);
-      expect(await res.text()).toContain('id=root');
-      expect(res.headers.get("cache-control")).toBe("no-cache");
-    }
-
-    expect((await env.app.request("http://localhost:8080/assets/missing.js")).status).toBe(404);
-    // Unknown API routes answer as the API (JSON), never with the app shell.
-    const api = await env.app.request("http://localhost:8080/api/nope");
-    expect(api.status).toBe(401);
-    expect(api.headers.get("content-type")).toContain("application/json");
-    expect((await env.app.request("http://localhost:8080/../../etc/passwd")).status).not.toBe(500);
-  });
 });

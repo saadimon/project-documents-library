@@ -9,7 +9,7 @@ See [README.md](README.md) for features, the API and configuration.
 ```sh
 npm run dev        # API + Vite; open http://localhost:5173
 npm run typecheck  # server (tsc) and web (tsc -p web)
-npm test           # API suite (vitest), ~10s
+npm test           # API suite (vitest), ~5s
 npm run build      # dist/ (server) + dist/web (UI)
 npm start          # production: app on :8080, previews on :8081
 docker compose up -d --build   # the same, as the deployable image
