@@ -9,6 +9,7 @@ import { assertSlug, formatRef, normalizeTags, parseRef, slugify, uniqueSlug } f
 import { audit } from "./audit.js";
 import { projectChanged } from "./live.js";
 import type { Actor, Ctx } from "./context.js";
+import { notify } from "./notifications.js";
 import { canSeeDraft, loadProject, type ProjectRow } from "./projects.js";
 import { indexDocument, removeFromIndex } from "./search.js";
 import { addTagsTo, removeTagFrom, setTagsOf, tagsOf } from "./tags.js";
@@ -268,6 +269,7 @@ export function saveDocument(
       ref: formatRef(project.slug, document.slug, document.latest_version),
       unchanged,
     });
+    if (!unchanged) notify(ctx, actor, document, { kind: created ? "document" : "version", version: document.latest_version });
     return { ...detail(ctx, project, document), created, unchanged };
   });
 }
@@ -458,6 +460,8 @@ export function updateDocument(
     indexDocument(ctx, next);
     const published = document.draft === 1 && next.draft === 0;
     audit(ctx, actor, published ? "document.publish" : "document.update", "document", next.id, patch);
+    // Publishing is when the project's watchers first get to see it.
+    if (published) notify(ctx, actor, next, { kind: "document", version: next.latest_version });
   });
   projectChanged(ctx, project.id);
   return detail(ctx, project, next);

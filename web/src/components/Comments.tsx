@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, paths, type DocumentComment } from "../api";
-import { useComments } from "../queries";
+import { useComments, useMe, usePeople } from "../queries";
+import { MentionBox } from "./MentionBox";
 import { Button, ConfirmDialog, Empty, ErrorBox, Spinner, Time } from "./ui";
 
 const MAX = 5000;
@@ -22,6 +23,9 @@ export function Comments({
 }) {
   const qc = useQueryClient();
   const comments = useComments(project, slug);
+  const me = useMe().data?.user.id;
+  // Everyone who can open the document, but not the writer: naming yourself tells nobody.
+  const people = (usePeople(project, slug, canComment).data ?? []).filter((p) => p.id !== me);
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState<{ id: string; body: string } | null>(null);
   const [deleting, setDeleting] = useState<DocumentComment | null>(null);
@@ -100,13 +104,13 @@ export function Comments({
                     edit.mutate(editing);
                   }}
                 >
-                  <textarea
-                    className="input"
+                  <MentionBox
                     aria-label="Edit comment"
                     rows={3}
                     maxLength={MAX}
+                    people={people}
                     value={editing.body}
-                    onChange={(e) => setEditing({ id: c.id, body: e.target.value })}
+                    onChange={(body) => setEditing({ id: c.id, body })}
                     autoFocus
                   />
                   <ErrorBox error={edit.error} />
@@ -129,14 +133,14 @@ export function Comments({
 
       {canComment && (
         <form className="comment-form stack" onSubmit={submit}>
-          <textarea
-            className="input"
+          <MentionBox
             aria-label="New comment"
-            placeholder={`Comment on v${version}…`}
+            placeholder={`Comment on v${version}… Type @ to tell someone`}
             rows={3}
             maxLength={MAX}
+            people={people}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={setDraft}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(e);
             }}

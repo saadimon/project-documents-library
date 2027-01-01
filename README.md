@@ -336,6 +336,12 @@ Only files that no version references are deleted, so every reference keeps work
   pinned to one, optionally expiring, with view counts. Links open on the preview origin, isolated like previews.
 - **Comments** on every document, each noting the version it was about. Anyone who can view can comment; authors
   edit and delete their own, project owners can delete any (audited). AI assistants see them through `get_document`.
+- **Watching and mentions.** Choose **Watch** on a document or a project to hear about its new versions, new
+  documents and comments. Writing `@` and a person's name in a comment (the box offers the people who can open
+  the document) tells that person whether they watch or not. What you were told is on the **Notifications** page,
+  behind the bell in the top bar, which counts the unread ones. Nobody is told about a document they can't open
+  or about what they did themselves, and a notification disappears with your access to its document. There is
+  no email yet: notifications are read in the app.
 - **Summary** above the tabs, and **Summarize** / **Regenerate** for editors (see [Summaries and autofill](#summaries-and-autofill)).
   **Drafts** carry a Draft badge and a Publish button.
 - **Search** across all projects, with highlighted matches. **Tags** shows the shared vocabulary; admins can rename
@@ -525,11 +531,14 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `POST projects/:p/board/sync` | Editors: sync connected tasks now instead of waiting for the next round |
 | `POST suggestions` · `GET suggestions/:id` | `{ upload \| content, filename?, project, engine, model? }`: start suggesting a title, description and tags for a file, then poll for the result. Only the person who started it can read it |
 | `GET activity` · `DELETE activity/:id` · `POST activity/:id/stop` | Your background work (summaries, drafts being filled in, task runs) and its progress, for the last day; dismiss a finished job, or stop a running one |
-| `GET events` | Server-sent events for live updates: `{"project": slug}` when something you can see in a project changed, `{"activity": true}` when one of your jobs moved |
+| `GET events` | Server-sent events for live updates: `{"project": slug}` when something you can see in a project changed, `{"activity": true}` when one of your jobs moved, `{"notifications": true}` when you were told something |
 | `GET projects/:p/documents/:a/preview?v=N` | `{ url, version, expiresAt }`: a one-hour signed link to the rendered preview |
 | `PUT/POST projects/:p/documents/:a/tags` · `DELETE …/tags/:tag` | Replace / add / remove tags |
 | `GET/POST projects/:p/documents/:a/shares` · `DELETE …/shares/:id` | Editors: share links `{ version?: number \| null, expiresInDays?: number \| null }` / turn one off |
 | `GET/POST projects/:p/documents/:a/comments` · `PATCH/DELETE …/comments/:id` | Discussion `{ body, version? }`; edit your own; delete your own or, as owner, any |
+| `GET/PUT projects/:p/watch` | Whether you watch the project and, with `?document=`, that document: `{ project, document }`; `PUT { document?, watching }` starts or stops one |
+| `GET projects/:p/documents/:a/people` | The people a comment on the document can name with `@` |
+| `GET notifications` · `POST notifications/read` | Your latest 100 notifications and the `unread` count; mark `{ ids? }` read, or all without `ids` |
 | `GET search` | `q, project, tag (repeatable; all must match), type, author, updatedSince, updatedBefore, deleted, limit, offset` |
 | `GET resolve?ref=` | Resolve a reference |
 | `GET tags?prefix=` · `PATCH/DELETE tags/:tag` | Tag vocabulary with counts / admin rename (merges) or delete |

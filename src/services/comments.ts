@@ -8,6 +8,7 @@ import { newId } from "../lib/crypto.js";
 import { badRequest, conflict, forbidden, notFound } from "../lib/errors.js";
 import { loadDocument } from "./documents.js";
 import { projectChanged } from "./live.js";
+import { notify } from "./notifications.js";
 import { audit } from "./audit.js";
 import type { Actor, Ctx } from "./context.js";
 import { requireWritable } from "./users.js";
@@ -68,6 +69,7 @@ export function addComment(ctx: Ctx, actor: Actor, projectSlug: string, slug: st
     throw notFound(`Version ${version}`);
   }
   const id = newId();
+  const body = cleanBody(input.body);
   run(
     ctx.db,
     "INSERT INTO comments (id, document_id, version, user_id, body, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -75,9 +77,10 @@ export function addComment(ctx: Ctx, actor: Actor, projectSlug: string, slug: st
     document.id,
     version,
     actor.user.id,
-    cleanBody(input.body),
+    body,
     now(),
   );
+  notify(ctx, actor, document, { kind: "comment", version, comment: { id, body } });
   projectChanged(ctx, document.project_id);
   return listComments(ctx, actor, projectSlug, slug).find((c) => c.id === id)!;
 }
@@ -92,7 +95,10 @@ export function editComment(ctx: Ctx, actor: Actor, projectSlug: string, slug: s
   const { document } = loadForWrite(ctx, actor, projectSlug, slug);
   const c = loadComment(ctx, document.id, commentId);
   if (c.user_id !== actor.user.id) throw forbidden("You can only edit your own comments");
-  run(ctx.db, "UPDATE comments SET body = ?, edited_at = ? WHERE id = ?", cleanBody(body), now(), c.id);
+  const text = cleanBody(body);
+  run(ctx.db, "UPDATE comments SET body = ?, edited_at = ? WHERE id = ?", text, now(), c.id);
+  // Someone named only now hears of it; the people already told aren't told again.
+  notify(ctx, actor, document, { kind: "comment", version: c.version ?? document.latest_version, comment: { id: c.id, body: text, edited: true } });
   projectChanged(ctx, document.project_id);
   return listComments(ctx, actor, projectSlug, slug).find((x) => x.id === c.id)!;
 }

@@ -35,6 +35,7 @@ import { bytes, dateTime, TYPE_LABELS } from "../format";
 import { invalidateDocuments, useDocument, useDocumentText, useComments, useContent, useMe, usePreviewLink, useProject, useTasks, useVersions } from "../queries";
 import { Comments } from "../components/Comments";
 import { ShareDialog } from "../components/ShareDialog";
+import { WatchButton } from "../components/WatchButton";
 import { SummaryCard } from "../components/SummaryCard";
 import { Ask } from "../components/Ask";
 import { GenerateTasksButton, Tasks } from "../components/Tasks";
@@ -437,6 +438,7 @@ export function DocumentPage() {
         actions={
           <>
             {version && <DownloadLink project={p} doc={doc} version={version} />}
+            {!me?.readOnly && !doc.deleted && <WatchButton project={p} document={a} />}
             {canEdit && !doc.deleted && (
               <>
                 <GenerateTasksButton project={p} slug={a} engines={me?.engines} busy={!!tasks.data?.running} onStarted={() => update({ tab: "tasks" })} />

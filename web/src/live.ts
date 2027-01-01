@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
 /** What the server's event stream sends: see GET /api/events. */
-type LiveEvent = { project?: string; activity?: true };
+type LiveEvent = { project?: string; activity?: true; notifications?: true };
 
 /** Queries about one project (its slug is the second part of their key), and lists that span projects. */
 const PER_PROJECT = new Set(["project", "document", "versions", "text", "comments", "tasks", "board", "brief"]);
@@ -32,6 +32,7 @@ export function useLiveUpdates() {
     source.onmessage = (e) => {
       const event = JSON.parse(e.data as string) as LiveEvent;
       if (event.activity) void qc.invalidateQueries({ queryKey: ["activity"] });
+      if (event.notifications) void qc.invalidateQueries({ queryKey: ["notifications"] });
       if (event.project) {
         changed.add(event.project);
         timer ??= window.setTimeout(refresh, 300);

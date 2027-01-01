@@ -23,6 +23,7 @@ import {
   type TagCount,
   type BoardSettings,
   type ProjectBrief,
+  type AppNotification,
   type Task,
   type TextResponse,
   type User,
@@ -214,6 +215,25 @@ export function useComments(project: string, slug: string) {
   return useQuery({
     queryKey: ["comments", project, slug],
     queryFn: async () => (await api.get<{ comments: DocumentComment[] }>(`${paths.document(project, slug)}/comments`)).comments,
+  });
+}
+
+/** The person's notifications and how many are unread. Live updates refresh it; the slow poll covers a dropped stream. */
+export function useNotifications() {
+  return useQuery({
+    queryKey: ["notifications"],
+    queryFn: () => api.get<{ notifications: AppNotification[]; unread: number }>("/notifications"),
+    refetchInterval: 120_000,
+  });
+}
+
+/** The people a comment on this document can name with "@". */
+export function usePeople(project: string, slug: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["people", project, slug],
+    queryFn: async () => (await api.get<{ people: { id: string; name: string }[] }>(`${paths.document(project, slug)}/people`)).people,
+    enabled,
+    staleTime: 60_000,
   });
 }
 

@@ -7,6 +7,7 @@ import { SaveDocumentDialog } from "../components/SaveDocumentDialog";
 import { Badge, Button, ConfirmDialog, Empty, ErrorBox, Field, PageHeader, Spinner, TagChip, Tabs } from "../components/ui";
 import { BoardCard } from "../components/Board";
 import { Ask } from "../components/Ask";
+import { WatchButton } from "../components/WatchButton";
 import { Brief } from "../components/Brief";
 import { Tasks } from "../components/Tasks";
 import { pluralize, TYPE_LABELS } from "../format";
@@ -417,12 +418,14 @@ export function ProjectPage() {
         title={p.name}
         crumbs={[{ label: "Projects", to: "/" }]}
         actions={
-          canEdit &&
-          !p.archived && (
-            <Button variant="primary" onClick={() => setAdding(true)}>
-              New document
-            </Button>
-          )
+          <>
+            {!me?.readOnly && <WatchButton project={p.slug} />}
+            {canEdit && !p.archived && (
+              <Button variant="primary" onClick={() => setAdding(true)}>
+                New document
+              </Button>
+            )}
+          </>
         }
       >
         <div className="header-meta">

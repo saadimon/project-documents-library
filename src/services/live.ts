@@ -5,14 +5,14 @@ import { accessFor, type ProjectRow } from "./projects.js";
 /**
  * Live updates: tells open browsers that something they can see has changed, so they fetch
  * it again. An event says only where ("project": its slug) or that the person's own
- * background jobs moved ("activity"); what changed is read through the normal API, with its
+ * background jobs ("activity") or notifications moved; what changed is read through the normal API, with its
  * access checks, so nothing here needs to know about drafts or roles beyond project access.
  *
  * Subscribers live in this process's memory, which is all one process needs. With more than
  * one replica (design rule 1's breakpoint) changes would have to travel between them.
  */
 
-export type LiveEvent = { project: string } | { activity: true };
+export type LiveEvent = { project: string } | { activity: true } | { notifications: true };
 
 interface Subscriber {
   /** As they were when the stream opened; streams are short-lived, so a lost role is soon noticed. */
@@ -81,6 +81,11 @@ export function fileChanged(ctx: Ctx, blobHash: string): void {
 /** One of this person's background jobs started, moved on or ended. */
 export function activityChanged(userId: string): void {
   for (const s of subscribers) if (s.actor.user.id === userId) s.send({ activity: true });
+}
+
+/** This person has a new notification, or read some. */
+export function notificationsChanged(userId: string): void {
+  for (const s of subscribers) if (s.actor.user.id === userId) s.send({ notifications: true });
 }
 
 /** At shutdown: open streams would otherwise hold the server open. */

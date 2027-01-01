@@ -8,6 +8,7 @@ import { searchDocuments } from "../../services/search.js";
 import { dismissActivity, listActivity, stopActivity } from "../../services/activity.js";
 import * as ask from "../../services/ask.js";
 import { subscribe } from "../../services/live.js";
+import { listNotifications, markRead } from "../../services/notifications.js";
 import { getSuggestion, startSuggestion } from "../../services/suggest.js";
 import { createUpload } from "../../services/uploads.js";
 import * as tags from "../../services/tags.js";
@@ -132,6 +133,15 @@ export function workspaceRoutes(ctx: Ctx) {
    * fetches what it shows again. Each stream ends after a quarter of an hour and the browser
    * reconnects, so a stream never outlives a sign-out or a lost role by much.
    */
+  /** What the person was told about documents and projects they watch, and comments naming them. */
+  app.get("/notifications", (c) => c.json(listNotifications(ctx, actorOf(c))));
+  /** Marks `ids` read, or every notification without them. */
+  app.post("/notifications/read", async (c) => {
+    const input = await body(c, z.object({ ids: z.array(z.string().max(100)).max(200).optional() }));
+    markRead(ctx, actorOf(c), input.ids);
+    return c.body(null, 204);
+  });
+
   app.get("/events", (c) => {
     const actor = actorOf(c);
     return streamSSE(c, async (stream) => {

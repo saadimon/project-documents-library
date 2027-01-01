@@ -302,6 +302,20 @@ export interface AskTurn {
   withheld: boolean;
 }
 
+/** Something the person was told: news of what they watch, or a comment naming them. */
+export interface AppNotification {
+  id: string;
+  kind: "document" | "version" | "comment" | "mention";
+  document: { project: string; slug: string; title: string };
+  version: number;
+  /** Who did it, by name. */
+  by: string;
+  /** The start of the comment, for a comment or a mention. */
+  excerpt: string;
+  createdAt: string;
+  read: boolean;
+}
+
 /** A saved conversation, as listed. */
 export interface AskConversation {
   id: string;

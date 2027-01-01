@@ -519,4 +519,35 @@ export const migrations: string[] = [
   `
   ALTER TABLE summary_versions ADD COLUMN note TEXT NOT NULL DEFAULT '';
   `,
+
+  // 21: Watching and mentions. A watch is a person following a project or one document; a
+  // notification points at what someone did to a document, and its words are read when listed.
+  `
+  CREATE TABLE project_watches (
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, project_id)
+  );
+  CREATE TABLE document_watches (
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    created_at  TEXT NOT NULL,
+    PRIMARY KEY (user_id, document_id)
+  );
+  CREATE INDEX document_watches_document ON document_watches(document_id);
+  CREATE TABLE notifications (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL CHECK (kind IN ('document', 'version', 'comment', 'mention')),
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    version     INTEGER NOT NULL,
+    comment_id  TEXT REFERENCES comments(id) ON DELETE CASCADE,
+    actor_id    TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at  TEXT NOT NULL,
+    read_at     TEXT
+  );
+  CREATE INDEX notifications_user ON notifications(user_id, created_at);
+  CREATE INDEX notifications_comment ON notifications(comment_id);
+  `,
 ];

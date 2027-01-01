@@ -91,4 +91,29 @@ describe("comments", () => {
     await admin.put("/api/projects/secret/documents/x", { content: "x", type: "text" });
     expect((await other.post("/api/projects/secret/documents/x/comments", { body: "hi" })).status).toBe(404);
   });
+
+  it("watchers and people named in a comment are told, and only about what they can open", async () => {
+    const { client: watcher, user } = await addUser(env.app, admin, "wendy@example.com");
+    const { client: outsider } = await addUser(env.app, admin, "omar@example.com");
+    await admin.put(`/api/projects/site/members/${user.id}`, { role: "viewer" });
+    expect((await outsider.put("/api/projects/site/watch", { watching: true })).status).toBe(404);
+    expect((await watcher.put("/api/projects/site/watch", { document: "page", watching: true })).body).toEqual({ project: false, document: true });
+
+    await admin.put(A, { type: "html", content: "<h1>v2</h1>" });
+    // Naming someone outside the project tells them nothing, and nobody is told of their own comment.
+    await admin.post(`${A}/comments`, { body: "Ready, @omar and @Admin?" });
+    await watcher.post(`${A}/comments`, { body: "Looks good @admin" });
+    const told = async (c: Client) => (await c.get("/api/notifications")).body;
+    expect((await told(watcher)).notifications.map((n: any) => n.kind).sort()).toEqual(["comment", "version"]);
+    expect((await told(outsider)).notifications).toEqual([]);
+    const mine = await told(admin);
+    expect(mine).toMatchObject({ unread: 1, notifications: [{ kind: "mention", by: "wendy", excerpt: "Looks good @admin" }] });
+    // Only its owner marks a notification read.
+    await watcher.post("/api/notifications/read", { ids: [mine.notifications[0].id] });
+    expect((await told(admin)).unread).toBe(1);
+
+    // Leaving the project hides what was said in it.
+    await admin.delete(`/api/projects/site/members/${user.id}`);
+    expect(await told(watcher)).toEqual({ notifications: [], unread: 0 });
+  });
 });
