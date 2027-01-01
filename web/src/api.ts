@@ -308,6 +308,8 @@ export interface AskConversation {
   title: string;
   updatedAt: string;
   turns: number;
+  /** The document it is about, when it was started on one. */
+  document: { slug: string; title: string } | null;
 }
 
 /** A project's brief: what it is, who is in it and what its documents are. */

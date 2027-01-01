@@ -219,20 +219,32 @@ function turnView(ctx: Ctx, actor: Actor, row: TurnRow) {
 }
 export type Turn = ReturnType<typeof turnView>;
 
-/** The person's conversations about one document, one project, or (with neither) the whole library. */
+/**
+ * The person's conversations about one document, one project, or (with neither) the whole
+ * library. A project's list takes in the ones about its documents, each naming its document.
+ */
 export function listConversations(ctx: Ctx, actor: Actor, scope: Scope) {
   const project = scope.project ? loadProject(ctx, actor, scope.project).project : null;
   const document = scope.document && scope.project ? loadDocument(ctx, actor, scope.project, scope.document).document : null;
-  return all<{ id: string; title: string; updated_at: string; turns: number }>(
+  return all<{ id: string; title: string; updated_at: string; turns: number; slug: string | null; document_title: string | null }>(
     ctx.db,
-    `SELECT c.id, c.title, c.updated_at, (SELECT COUNT(*) FROM conversation_turns t WHERE t.conversation_id = c.id) AS turns
-     FROM conversations c WHERE c.user_id = ? AND c.project_id IS ? AND c.document_id IS ?
+    `SELECT c.id, c.title, c.updated_at, d.slug, d.title AS document_title,
+       (SELECT COUNT(*) FROM conversation_turns t WHERE t.conversation_id = c.id) AS turns
+     FROM conversations c LEFT JOIN documents d ON d.id = c.document_id
+     WHERE c.user_id = ? AND c.project_id IS ? AND (? OR c.document_id IS ?)
      ORDER BY c.updated_at DESC LIMIT ?`,
     actor.user.id,
     project?.id ?? null,
+    project && !document ? 1 : 0,
     document?.id ?? null,
     MAX_LISTED,
-  ).map((c) => ({ id: c.id, title: c.title, updatedAt: c.updated_at, turns: c.turns }));
+  ).map((c) => ({
+    id: c.id,
+    title: c.title,
+    updatedAt: c.updated_at,
+    turns: c.turns,
+    document: c.slug ? { slug: c.slug, title: c.document_title ?? c.slug } : null,
+  }));
 }
 
 export function getConversation(ctx: Ctx, actor: Actor, id: string) {

@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { api, qs, type AskConversation, type AskSource, type AskTurn, type EngineChoice, type Engines } from "../api";
-import { timeAgo } from "../format";
+import { pluralize, timeAgo } from "../format";
 import { Button, ConfirmDialog, ErrorBox } from "./ui";
 
 const link = (s: AskSource) => `/p/${s.project}/d/${s.slug}${s.ref.includes("@v") ? `?v=${s.version}` : ""}`;
@@ -100,7 +100,9 @@ export function Ask({ project, document, version, engines }: { project?: string;
   const [question, setQuestion] = useState("");
   /** The conversation on screen; none is a new one. */
   const [open, setOpen] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  /** The conversation being asked about deleting. */
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
   const [error, setError] = useState<unknown>(null);
   const listKey = ["ask", "conversations", project ?? "", document ?? ""];
   const saved = useQuery({
@@ -139,9 +141,9 @@ export function Ask({ project, document, version, engines }: { project?: string;
   };
   const remove = async () => {
     try {
-      await api.delete(`/ask/conversations/${open}`);
-      setOpen(null);
-      setDeleting(false);
+      await api.delete(`/ask/conversations/${deleting}`);
+      if (deleting === open) setOpen(null);
+      setDeleting(null);
       void qc.invalidateQueries({ queryKey: listKey });
     } catch (err) {
       setError(err);
@@ -156,23 +158,29 @@ export function Ask({ project, document, version, engines }: { project?: string;
     );
   }
   const earlier = saved.data?.conversations ?? [];
+  const current = earlier.find((c) => c.id === open);
+  /** A conversation about one document, opened from its project: follow-ups stay on that document. */
+  const about = !document && current?.document ? current.document : null;
+  const wanted = filter.trim().toLowerCase();
+  const listed = earlier.filter((c) => !wanted || `${c.title} ${c.document?.title ?? ""}`.toLowerCase().includes(wanted));
   return (
     <div className="ask">
-      {earlier.length > 0 && (
-        <div className="ask-saved">
-          <select className="input input-sm" aria-label="Conversation" value={open ?? ""} onChange={(e) => setOpen(e.target.value || null)}>
-            <option value="">New conversation</option>
-            {earlier.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.title} · {timeAgo(c.updatedAt)}
-              </option>
-            ))}
-          </select>
-          {open && (
-            <Button size="sm" onClick={() => setDeleting(true)}>
-              Delete
-            </Button>
-          )}
+      {open && (
+        <div className="ask-open">
+          <Button size="sm" onClick={() => setOpen(null)}>
+            ← Conversations
+          </Button>
+          <div className="ask-open-title">
+            <strong>{current?.title ?? turns[0]?.question}</strong>
+            {about && (
+              <span className="muted small">
+                About <Link to={`/p/${project}/d/${about.slug}`}>{about.title}</Link>
+              </span>
+            )}
+          </div>
+          <Button size="sm" variant="ghost" onClick={() => setDeleting(open)}>
+            Delete
+          </Button>
         </div>
       )}
       {open && conversation.isError && <ErrorBox error={conversation.error} />}
@@ -183,7 +191,7 @@ export function Ask({ project, document, version, engines }: { project?: string;
         <textarea
           className="input"
           aria-label="Question"
-          placeholder={turns.length ? "Ask a follow-up" : `Ask about ${scope}`}
+          placeholder={about ? `Ask a follow-up about ${about.title}` : turns.length ? "Ask a follow-up" : `Ask about ${scope}`}
           rows={2}
           maxLength={1000}
           value={question}
@@ -208,8 +216,37 @@ export function Ask({ project, document, version, engines }: { project?: string;
         </div>
       </form>
       <ErrorBox error={error} />
-      <p className="hint">Answers are written from the text of {scope}. Conversations are saved for you alone, until you delete them.</p>
-      <ConfirmDialog open={deleting} onClose={() => setDeleting(false)} onConfirm={remove} title="Delete this conversation?" confirmLabel="Delete">
+      <p className="hint">
+        Answers are written from the text of {about ? `“${about.title}”` : scope}. Conversations are saved for you alone, until you delete them.
+      </p>
+      {!open && earlier.length > 0 && (
+        <section className="ask-saved" aria-label="Earlier conversations">
+          <div className="ask-saved-head">
+            <h3>Earlier conversations</h3>
+            {earlier.length > 6 && (
+              <input className="input input-sm" type="search" aria-label="Find a conversation" placeholder="Find a conversation" value={filter} onChange={(e) => setFilter(e.target.value)} />
+            )}
+          </div>
+          <ul className="ask-saved-list">
+            {listed.map((c) => (
+              <li key={c.id}>
+                <button type="button" className="ask-saved-item" onClick={() => setOpen(c.id)}>
+                  <span className="ask-saved-title">{c.title}</span>
+                  <span className="muted small">
+                    {!document && c.document && `About ${c.document.title} · `}
+                    {pluralize(c.turns, "question")} · {timeAgo(c.updatedAt)}
+                  </span>
+                </button>
+                <Button size="sm" variant="ghost" aria-label={`Delete “${c.title}”`} onClick={() => setDeleting(c.id)}>
+                  Delete
+                </Button>
+              </li>
+            ))}
+          </ul>
+          {!listed.length && <p className="muted small">No conversation matches “{filter.trim()}”.</p>}
+        </section>
+      )}
+      <ConfirmDialog open={!!deleting} onClose={() => setDeleting(null)} onConfirm={remove} title="Delete this conversation?" confirmLabel="Delete">
         Its questions and answers are removed for good. The documents aren't touched.
       </ConfirmDialog>
     </div>

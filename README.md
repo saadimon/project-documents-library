@@ -516,7 +516,7 @@ All routes are under `/api` and need authentication, except `auth/status`, `auth
 | `POST projects/:p/board/choices` | Owners: `{ token? }`; the board projects, boards and columns the token can see |
 | `POST ask` | Ask `{ question, conversation?, project?, document?, version?, engine, model? }`; returns `{ conversation, turn }` with the answer still being written. Without `conversation` a new one starts |
 | `GET ask/turns/:id` · `GET ask/turns/:id/events` · `POST ask/turns/:id/stop` | One question's `{ state, answer, sources }`; the same as server-sent events while it is written; stop it, keeping what was written |
-| `GET ask/conversations?project=&document=` · `GET\|DELETE ask/conversations/:id` | Your saved conversations about a document, a project or (with neither) the whole library; one with its turns; delete one |
+| `GET ask/conversations?project=&document=` · `GET\|DELETE ask/conversations/:id` | Your saved conversations about a document, a project (with the ones about its documents, each naming its `document`) or, with neither, the whole library; one with its turns; delete one |
 | `GET/PUT projects/:p/brief` | The project's brief; editors save their own wording with `{ text }` (empty removes it) |
 | `POST projects/:p/brief/generate` | Editors: write the brief in the background with `{ engine, model? }` |
 | `PUT/DELETE projects/:p/board` | Owners: connect `{ token?, project, board, columns: { todo, doing, done, deferred? } }` / disconnect |

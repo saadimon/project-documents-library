@@ -1798,14 +1798,73 @@ a.btn {
   justify-content: flex-end;
   gap: 8px;
 }
-.ask-saved {
+.ask-open {
   display: flex;
-  gap: 8px;
+  gap: 12px;
   align-items: center;
 }
-.ask-saved select {
+.ask-open-title {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   flex: 1;
+}
+.ask-open-title strong,
+.ask-saved-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-saved-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.ask-saved-head h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.ask-saved-head .input {
+  max-width: 240px;
+}
+.ask-saved-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.ask-saved-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: 8px;
+}
+.ask-saved-list li + li {
+  border-top: 1px solid var(--border);
+}
+.ask-saved-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ask-saved-item:hover .ask-saved-title {
+  color: var(--accent-text);
+}
+.ask-saved-title {
+  font-weight: 500;
 }
 .ask-writing .btn {
   margin-left: 8px;
