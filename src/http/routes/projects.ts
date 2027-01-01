@@ -5,7 +5,7 @@ import { badRequest } from "../../lib/errors.js";
 import { fileResponse } from "../../lib/file-response.js";
 import { textState } from "../../services/extract.js";
 import { engineForRun } from "../../services/claude-keys.js";
-import { chooseSummary, editSummary, MAX_SUMMARY_CHARS, requestSummary, summaryHistory, summaryState } from "../../services/summaries.js";
+import { chooseSummary, editSummary, MAX_NOTE_CHARS, MAX_SUMMARY_CHARS, requestSummary, summaryHistory, summaryState } from "../../services/summaries.js";
 import { fillDraft } from "../../services/suggest.js";
 import * as documents from "../../services/documents.js";
 import { searchDocuments, type SearchFilters } from "../../services/search.js";
@@ -289,7 +289,12 @@ export function projectRoutes(ctx: Ctx) {
   app.post("/:project/documents/:document/summary", async (c) => {
     const input = await body(
       c,
-      z.object({ engine: z.string().min(1).max(40), model: z.string().trim().min(1).max(100).optional(), version: z.number().int().positive().optional() }),
+      z.object({
+        engine: z.string().min(1).max(40),
+        model: z.string().trim().min(1).max(100).optional(),
+        version: z.number().int().positive().optional(),
+        note: z.string().max(MAX_NOTE_CHARS).optional(),
+      }),
     );
     return c.json({ summary: await requestSummary(ctx, actorOf(c), c.req.param("project"), c.req.param("document"), input) }, 202);
   });

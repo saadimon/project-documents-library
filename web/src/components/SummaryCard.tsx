@@ -54,10 +54,13 @@ export function SummaryCard({
 }) {
   const qc = useQueryClient();
   const text = useDocumentText(project, doc.slug, version.version, true);
+  /** What the person wants from the next summary ("focus on costs"); null while the field is closed. */
+  const [note, setNote] = useState<string | null>(null);
   const summarize = useMutation({
     mutationFn: (run: { engine: EngineChoice; model?: string }) =>
-      api.post(`${paths.document(project, doc.slug)}/summary`, { ...run, version: version.version }),
+      api.post(`${paths.document(project, doc.slug)}/summary`, { ...run, version: version.version, note: note?.trim() || undefined }),
     onSuccess: () => {
+      setNote(null);
       setViewing(null); // show the new one when it arrives
       void qc.invalidateQueries({ queryKey: ["text", project, doc.slug, version.version] });
       void qc.invalidateQueries({ queryKey: ["activity"] });
@@ -96,6 +99,11 @@ export function SummaryCard({
   const { current, versions } = text.data!.summaryHistory;
   const index = versions.findIndex((v) => v.id === (viewing ?? current));
   const shown = done ? (versions[index] ?? s) : null;
+  const isVideo = version.mimeType.startsWith("video/");
+  // A picture gets a description of what it shows, which instructions don't change.
+  const isImage = version.mimeType.startsWith("image/");
+  const isVisual = isVideo || isImage;
+  const hasEngine = !!(engines?.claude || engines?.others.length || engines?.local);
   const buttons =
     canEdit && !s.running && s.state !== "short" ? (
       <div className="summary-actions">
@@ -110,6 +118,11 @@ export function SummaryCard({
         >
           {done ? "Edit" : "Write it yourself"}
         </Button>
+        {hasEngine && !isImage && note === null && (
+          <Button size="sm" variant="ghost" title="Say what you want from the next summary" onClick={() => setNote("")}>
+            Add instructions
+          </Button>
+        )}
         {engines?.claude && (
           <span className="split">
             <Button
@@ -148,8 +161,6 @@ export function SummaryCard({
     setViewing(versions[i]!.id);
   };
 
-  const isVideo = version.mimeType.startsWith("video/");
-  const isVisual = isVideo || version.mimeType.startsWith("image/");
   return (
     <section className="card card-pad summary-card" aria-label="Summary">
       <div className="summary-head">
@@ -162,6 +173,11 @@ export function SummaryCard({
         )}
         {buttons}
       </div>
+      {note !== null && canEdit && !s.running && (
+        <Field label="Instructions for the next summary" hint={`Such as "focus on costs" or "write in Urdu". Then choose ${verb} above. They are shown with the summary.`}>
+          {(id) => <input id={id} className="input" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} autoFocus />}
+        </Field>
+      )}
       {s.running ? (
         <p className="muted summary-status" role="status">
           <span className="spinner" aria-hidden /> Being summarized by {s.running}…
@@ -169,6 +185,7 @@ export function SummaryCard({
       ) : null}
       {shown && (
         <>
+          {"note" in shown && shown.note && <p className="muted small summary-note">Written to the instructions: “{shown.note}”</p>}
           {shown.summary && <SummaryText text={shown.summary} />}
           {shown.description && (
             <p className="summary-text">

@@ -513,4 +513,10 @@ export const migrations: string[] = [
   `
   ALTER TABLE tasks ADD COLUMN board_rank INTEGER;
   `,
+
+  // 20: What the person who asked for a summary wanted from it ("focus on costs"), kept with
+  // the summary so its readers know what it was written to.
+  `
+  ALTER TABLE summary_versions ADD COLUMN note TEXT NOT NULL DEFAULT '';
+  `,
 ];

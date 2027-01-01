@@ -36,6 +36,8 @@ const MIN_SUMMARY_CHARS = 500;
 /** Sections a long text is summarized from at most, spread across it. */
 const MAX_SECTIONS = 12;
 const MAX_ERROR_CHARS = 500;
+/** A person's note on what they want from one summary. */
+export const MAX_NOTE_CHARS = 300;
 /** Text handed to Claude through MCP; the rest is a get_document call away. */
 const MCP_TEXT_CHARS = 150_000;
 
@@ -91,21 +93,29 @@ export function sections(text: string, size: number, max = MAX_SECTIONS): string
 }
 
 /** What a text is, what it is for and what matters in it; long text is noted section by section first. */
-async function summarizeText(ctx: Ctx, engine: Engine, text: string, what: string, about: string): Promise<string> {
+async function summarizeText(ctx: Ctx, engine: Engine, text: string, what: string, about: string, note: string): Promise<string> {
   const parts = sections(text, sectionChars(engine));
-  const ask = `Summarize this ${what}.\n\n${SUMMARY_GUIDE}`;
+  // The note is the asker's, an editor of the document, so it may change what the summary is:
+  // its focus, length, form or language. It can't make the summary say what the content doesn't.
+  // It goes last and in few words, which is where a small model heeds it.
+  const wanted = note
+    ? `\n\nMost important: the person who asked for this summary wants this from it.\n<note>\n${note}\n</note>\nDo what the note asks. Where it differs from the guidance above on focus, length, form or language, the note wins: a note that asks for one sentence gets one sentence and no list. Still say only what the content supports, and don't add up totals or work out figures it doesn't state.`
+    : "";
+  // A note may ask for another language than the content's.
+  const system = note ? SYSTEM.replace("Write in the language of the content.", "Write in the language of the content, unless the person's note asks for another.") : SYSTEM;
+  const ask = `Summarize this ${what}${note ? `, the way its asker wants: "${note.replace(/"/g, "'")}"` : ""}.\n\n${SUMMARY_GUIDE}${wanted}`;
   if (parts.length === 1) {
-    return plainText(await chat(ctx, engine, { system: SYSTEM, prompt: `${about}\n\n<content>\n${parts[0]}\n</content>\n\n${ask}`, maxTokens: 700 }));
+    return plainText(await chat(ctx, engine, { system, prompt: `${about}\n\n<content>\n${parts[0]}\n</content>\n\n${ask}`, maxTokens: 700 }));
   }
   const notes: string[] = [];
   for (const [i, part] of parts.entries()) {
-    const prompt = `<content>\n${part}\n</content>\n\nThis is part ${i + 1} of ${parts.length} of a ${what}, which will be summarized from notes on each part. Note what this part covers and whatever in it a reader of the whole would need: its purpose if stated, and any decisions, names, dates, figures or open questions. One paragraph of a few sentences, nothing else.`;
+    const prompt = `<content>\n${part}\n</content>\n\nThis is part ${i + 1} of ${parts.length} of a ${what}, which will be summarized from notes on each part. Note what this part covers and whatever in it a reader of the whole would need: its purpose if stated, and any decisions, names, dates, figures or open questions. One paragraph of a few sentences, nothing else.${note ? `\n\nThe summary is wanted with this note in mind, so keep whatever in this part bears on it:\n<note>\n${note}\n</note>` : ""}`;
     notes.push(plainText(await chat(ctx, engine, { system: SYSTEM, prompt, maxTokens: 250 })));
   }
   const joined = notes.map((n, i) => `Part ${i + 1}: ${n}`).join("\n\n");
   return plainText(
     await chat(ctx, engine, {
-      system: SYSTEM,
+      system,
       prompt: `${about}\n\n<content>\n${joined}\n</content>\n\nThese are notes on consecutive parts of one ${what}; summarize the whole ${what} from them, not the notes. ${ask}`,
       maxTokens: 700,
     }),
@@ -143,7 +153,7 @@ export async function describeFrames(ctx: Ctx, engine: Engine, frames: Frame[], 
  * The summary and description of one file. Images get a description, which is their summary;
  * recordings are summarized from their transcript, with what the video shows as context.
  */
-async function generate(ctx: Ctx, engine: Engine, f: FileInfo): Promise<{ summary: string; description: string; model: string }> {
+async function generate(ctx: Ctx, engine: Engine, f: FileInfo, note: string): Promise<{ summary: string; description: string; model: string }> {
   const file = ctx.blobs.pathFor(f.hash);
   const text = documentText(ctx, f.type, f.mime, f.hash);
   const long = text.replace(/\s/g, "").length >= MIN_SUMMARY_CHARS;
@@ -156,13 +166,13 @@ async function generate(ctx: Ctx, engine: Engine, f: FileInfo): Promise<{ summar
     const frames = await videoFrames(file);
     const description = frames.length ? await describeFrames(ctx, engine, frames, f.name) : "";
     const about = `${named(f)}${description ? ` Frames from the video show: ${description}` : ""}`;
-    const summary = long ? await summarizeText(ctx, engine, text, "transcript of a video", about) : "";
+    const summary = long ? await summarizeText(ctx, engine, text, "transcript of a video", about, note) : "";
     const vision = description ? engineLabel(ctx, engine, true) : null;
     const textModel = summary ? engineLabel(ctx, engine) : null;
     return { summary, description, model: [...new Set([vision, textModel].filter(Boolean))].join(", ") || engineLabel(ctx, engine) };
   }
   const what = f.mime.startsWith("audio/") ? "transcript of a recording" : "document";
-  return { summary: long ? await summarizeText(ctx, engine, text, what, named(f)) : "", description: "", model: engineLabel(ctx, engine) };
+  return { summary: long ? await summarizeText(ctx, engine, text, what, named(f), note) : "", description: "", model: engineLabel(ctx, engine) };
 }
 
 /** Makes this the file's summary. A written one also joins its history, where it can be picked again. */
@@ -171,6 +181,8 @@ function store(
   hash: string,
   row: { status: "done" | "failed"; summary: string; description: string; model: string; error: string | null },
   byHand = false,
+  /** What the asker wanted from it; kept only with a summary, since descriptions of pictures don't use it. */
+  note = "",
 ) {
   const by_hand = byHand ? 1 : 0;
   transaction(ctx.db, () => {
@@ -179,8 +191,8 @@ function store(
     if (row.status === "done" && (row.summary || row.description)) {
       versionId = one<{ id: number }>(
         ctx.db,
-        "INSERT INTO summary_versions (blob_hash, summary, description, model, created_at, by_hand) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
-        hash, row.summary, row.description, row.model, ts, by_hand,
+        "INSERT INTO summary_versions (blob_hash, summary, description, model, created_at, by_hand, note) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        hash, row.summary, row.description, row.model, ts, by_hand, row.summary ? note : "",
       )!.id;
     }
     setCurrent(ctx, hash, { ...row, created_at: ts, version_id: versionId, by_hand });
@@ -244,11 +256,11 @@ export const fileInfo = (r: { blob_hash: string; mime_type: string; type: Docume
   name: r.filename ?? r.title,
 });
 
-async function runOne(ctx: Ctx, engine: Engine, f: FileInfo, by: string, keepOnFailure: boolean): Promise<void> {
+async function runOne(ctx: Ctx, engine: Engine, f: FileInfo, by: string, keepOnFailure: boolean, note = ""): Promise<void> {
   running.set(f.hash, by);
   fileChanged(ctx, f.hash);
   try {
-    store(ctx, f.hash, { status: "done", ...(await generate(ctx, engine, f)), error: null });
+    store(ctx, f.hash, { status: "done", ...(await generate(ctx, engine, f, note)), error: null }, false, note);
     failures.delete(f.hash);
   } catch (err) {
     if (err instanceof StoppedError) throw err; // the person stopped it: the file is left as it was
@@ -266,9 +278,9 @@ async function runOne(ctx: Ctx, engine: Engine, f: FileInfo, by: string, keepOnF
  * Summarizes a file now, replacing any earlier summary, and says how it went. An earlier
  * summary is kept when the new attempt fails. Throws StoppedError if the engine's job is stopped.
  */
-export async function summarizeNow(ctx: Ctx, engine: Engine, f: FileInfo, by: string): Promise<{ ok: true } | { ok: false; error: string }> {
+export async function summarizeNow(ctx: Ctx, engine: Engine, f: FileInfo, by: string, note = ""): Promise<{ ok: true } | { ok: false; error: string }> {
   if (running.has(f.hash)) return { ok: false, error: `It is already being summarized by ${running.get(f.hash)}` };
-  await runOne(ctx, engine, f, by, true);
+  await runOne(ctx, engine, f, by, true, note);
   const failure = failures.get(f.hash) ?? (summaryRow(ctx, f.hash)?.status === "failed" ? summaryRow(ctx, f.hash)!.error : null);
   return failure ? { ok: false, error: failure } : { ok: true };
 }
@@ -326,15 +338,22 @@ export async function requestSummary(
   actor: Actor,
   projectSlug: string,
   slug: string,
-  run: { version?: number | undefined; engine: string; model?: string | undefined },
+  run: {
+    version?: number | undefined;
+    engine: string;
+    model?: string | undefined;
+    /** What the person wants from this summary, such as "focus on costs" or "write in Urdu". */
+    note?: string | undefined;
+  },
 ) {
+  const note = (run.note ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_NOTE_CHARS);
   const { document } = loadDocument(ctx, actor, projectSlug, slug, "editor");
   const v = versionOf(ctx, document.id, run.version ?? document.latest_version);
   const engine = await engineForRun(ctx, actor, run.engine, run.model);
   if (running.has(v.blob_hash)) throw conflict(`This file is already being summarized by ${running.get(v.blob_hash)}`);
   const f = fileInfo({ ...v, type: document.type, title: document.title });
   const by = engineOwner(engine, actor.user.name);
-  audit(ctx, actor, "document.summarize", "document", document.id, { version: v.version, engine: engineLabel(ctx, engine) });
+  audit(ctx, actor, "document.summarize", "document", document.id, { version: v.version, engine: engineLabel(ctx, engine), ...(note ? { note } : {}) });
   const t = track(ctx, actor.user.id, {
     kind: "summary",
     title: document.title,
@@ -342,7 +361,7 @@ export async function requestSummary(
     slug,
     message: `Writing a summary with ${engineLabel(ctx, engine)}`,
   });
-  void summarizeNow(ctx, { ...engine, signal: t.signal }, f, by)
+  void summarizeNow(ctx, { ...engine, signal: t.signal }, f, by, note)
     .then((r) => (r.ok ? t.done("Summary written") : t.fail(r.error)))
     .catch((err: Error) => t.fail(err.message));
   return summaryState(ctx, document.type, v.mime_type, v.blob_hash);
@@ -355,15 +374,16 @@ interface SummaryVersionRow {
   model: string;
   created_at: string;
   by_hand: number;
+  note: string;
 }
-const VERSION_COLUMNS = "id, summary, description, model, created_at, by_hand";
+const VERSION_COLUMNS = "id, summary, description, model, created_at, by_hand, note";
 
 /** Every summary written of a file, oldest first, and which one is in use. */
 export function summaryHistory(ctx: Ctx, blobHash: string) {
   const rows = all<SummaryVersionRow>(ctx.db, `SELECT ${VERSION_COLUMNS} FROM summary_versions WHERE blob_hash = ? ORDER BY id`, blobHash);
   return {
     current: summaryRow(ctx, blobHash)?.version_id ?? null,
-    versions: rows.map((r) => ({ id: r.id, summary: r.summary, description: r.description, model: r.model, byHand: r.by_hand === 1, createdAt: r.created_at })),
+    versions: rows.map((r) => ({ id: r.id, summary: r.summary, description: r.description, model: r.model, byHand: r.by_hand === 1, note: r.note, createdAt: r.created_at })),
   };
 }
 

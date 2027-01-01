@@ -505,6 +505,8 @@ export interface SummaryVersion {
   description: string;
   model: string;
   byHand: boolean;
+  /** What the person who asked wanted from it, such as "focus on costs"; "" when nothing. */
+  note: string;
   createdAt: string;
 }
 export type TextResponse = TextState & {
