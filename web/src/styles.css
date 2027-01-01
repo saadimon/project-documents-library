@@ -2127,6 +2127,7 @@ a.btn {
   border-radius: var(--radius);
   padding: 10px;
   min-height: 120px;
+  position: relative;
 }
 .task-column-over {
   border-color: var(--accent);
@@ -2148,16 +2149,27 @@ a.btn {
   max-height: max(480px, 85vh);
   overflow-y: auto;
   overscroll-behavior: contain;
-  /* The scroll bar shows only while the column is being scrolled (TaskBoard marks it). */
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-  transition: scrollbar-color 0.3s;
+  /* No scroll bar of the browser's, which keeps a blank strip: TaskBoard draws a mark while scrolling. */
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-.task-cards[data-scrolling] {
-  scrollbar-color: var(--border-strong) transparent;
+.task-cards::-webkit-scrollbar {
+  display: none;
+}
+.task-scroll-thumb {
+  position: absolute;
+  right: 2px;
+  width: 5px;
+  border-radius: 3px;
+  background: var(--text-3);
+  opacity: 0;
+  transition: opacity 0.3s;
+  pointer-events: none;
+}
+.task-scroll-thumb[data-scrolling] {
+  opacity: 0.7;
 }
 .task-card {
   background: var(--surface);
@@ -2166,6 +2178,20 @@ a.btn {
   box-shadow: var(--shadow);
   padding: 10px 12px;
   overflow-wrap: anywhere;
+  position: relative;
+}
+/* A task with a ticket on the connected board: a green dot in the card's corner. */
+.task-card-connected {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.task-card:has(.task-card-connected) > :first-child {
+  padding-right: 14px;
 }
 .task-card[draggable="true"] {
   cursor: grab;

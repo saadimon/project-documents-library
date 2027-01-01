@@ -3,7 +3,7 @@ import { useState, type DragEvent, type UIEvent } from "react";
 import { Link } from "react-router";
 import { api, paths, type Task, type TaskStatus } from "../api";
 import { shortDate, TASK_STATUS_LABELS as LABELS, today } from "../format";
-import { Badge, Button, ErrorBox } from "./ui";
+import { Button, ErrorBox } from "./ui";
 
 const COLUMNS: TaskStatus[] = ["todo", "doing", "done", "deferred"];
 
@@ -28,14 +28,22 @@ const inOrder = (tasks: Task[], status: TaskStatus) =>
     );
 
 const hiding = new WeakMap<Element, number>();
-/** Shows a column's scroll bar while it is scrolled, and hides it again a moment after. */
+/**
+ * Shows how far a column is scrolled while it is scrolled, and hides that again a moment
+ * after. The browser's own scroll bar is off: it would keep a blank strip beside the cards.
+ * The mark drawn here, the element after the list, lies over the column's edge instead.
+ */
 function showScrollBar(e: UIEvent<HTMLElement>) {
   const list = e.currentTarget;
-  list.dataset.scrolling = "";
+  const thumb = list.nextElementSibling as HTMLElement;
+  const shown = list.clientHeight / list.scrollHeight;
+  thumb.style.height = `${shown * list.clientHeight}px`;
+  thumb.style.top = `${list.offsetTop + (list.scrollTop / list.scrollHeight) * list.clientHeight}px`;
+  thumb.dataset.scrolling = "";
   window.clearTimeout(hiding.get(list));
   hiding.set(
     list,
-    window.setTimeout(() => delete list.dataset.scrolling, 800),
+    window.setTimeout(() => delete thumb.dataset.scrolling, 800),
   );
 }
 
@@ -214,9 +222,7 @@ export function TaskBoard({
                         )}
                         {t.ticket && (
                           <span>
-                            <Badge tone="ok" title="Changes here and on the board follow each other">
-                              Connected
-                            </Badge>{" "}
+                            <span className="task-card-connected" role="img" aria-label="Connected" title="Connected" />
                             {t.ticket.url ? (
                               <a href={t.ticket.url} target="_blank" rel="noreferrer">
                                 {t.ticket.key}
@@ -276,6 +282,7 @@ export function TaskBoard({
                   );
                 })}
               </ul>
+              <span className="task-scroll-thumb" aria-hidden />
             </section>
           );
         })}
