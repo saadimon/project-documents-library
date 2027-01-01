@@ -357,7 +357,7 @@ this shows, and an admin passes invite links on by hand as before.
 
 - **Projects**: every project you can see, plus recently updated documents. Create projects, choose who can see them.
 - **Project page**: filter documents by text, type and tag (filters live in the URL, so filtered views can be shared);
-  upload files of any kind (with progress) or paste text; manage members; owners can edit, archive or delete; editors can restore from Trash.
+  upload files of any kind (with progress) or paste text; drop files anywhere on the page, and add several at once, each as its own document; manage members; owners can edit, archive or delete; editors can restore from Trash.
 - **Document page**: rendered **Preview**; **Source** for text formats (JSON pretty-printing, CSV as a table), or
   **Text** for binary files: the text read from them, which is what search sees; **History** of every version,
   and **Compare** for a line diff between any two versions. Copy a pinned reference (`project/document@v3`), edit tags

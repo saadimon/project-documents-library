@@ -4,6 +4,8 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 import { api, ApiError, DOCUMENT_TYPES, paths, type DocumentType, type Project, type ProjectRole, type Visibility } from "../api";
 import { DocumentList, NoMatches } from "../components/DocumentList";
 import { SaveDocumentDialog } from "../components/SaveDocumentDialog";
+import { UploadFilesDialog } from "../components/UploadFilesDialog";
+import { useFileDrop } from "../fileDrop";
 import { Badge, Button, ConfirmDialog, Empty, ErrorBox, Field, PageHeader, Spinner, TagChip, Tabs } from "../components/ui";
 import { BoardCard } from "../components/Board";
 import { Ask } from "../components/Ask";
@@ -394,7 +396,10 @@ export function ProjectPage() {
   const { data: me } = useMe();
   const project = useProject(slug);
   const tasks = useTasks(slug);
-  const [adding, setAdding] = useState(false);
+  // The files being added: none yet for a blank form, one for the form filled from it, several for the list.
+  const [adding, setAdding] = useState<File[] | null>(null);
+  const canAdd = !!project.data && !me?.readOnly && !project.data.archived && (project.data.access === "owner" || project.data.access === "editor");
+  const dropping = useFileDrop(canAdd && adding === null, setAdding);
   const tab = (params.get("tab") ?? "documents") as Tab;
 
   if (project.isPending) return <Spinner />;
@@ -421,7 +426,7 @@ export function ProjectPage() {
           <>
             {!me?.readOnly && <WatchButton project={p.slug} />}
             {canEdit && !p.archived && (
-              <Button variant="primary" onClick={() => setAdding(true)}>
+              <Button variant="primary" onClick={() => setAdding([])}>
                 New document
               </Button>
             )}
@@ -454,7 +459,7 @@ export function ProjectPage() {
       />
 
       <div className="tab-panel">
-        {tab === "documents" && <DocumentsTab project={p} canEdit={canEdit && !p.archived} onNew={() => setAdding(true)} />}
+        {tab === "documents" && <DocumentsTab project={p} canEdit={canEdit && !p.archived} onNew={() => setAdding([])} />}
         {tab === "ask" && writable && <Ask project={p.slug} engines={me?.engines} />}
         {tab === "brief" && <Brief project={p.slug} canEdit={canEdit && !p.archived} engines={me?.engines} />}
         {tab === "tasks" && <Tasks project={p.slug} canEdit={canEdit && !p.archived} />}
@@ -463,7 +468,14 @@ export function ProjectPage() {
         {tab === "settings" && isOwner && <SettingsTab key={p.id} project={p} />}
       </div>
 
-      <SaveDocumentDialog open={adding} onClose={() => setAdding(false)} project={p.slug} />
+      {/* Handing several files to the list closes this form, and a closing dialog calls onClose: that must not drop them. */}
+      <SaveDocumentDialog open={adding !== null && adding.length < 2} onClose={() => setAdding((a) => (a && a.length > 1 ? a : null))} project={p.slug} initialFile={adding?.length === 1 ? adding[0] : undefined} onSeveral={setAdding} />
+      {adding && adding.length > 1 && <UploadFilesDialog files={adding} onClose={() => setAdding(null)} project={p.slug} />}
+      {dropping && (
+        <div className="drop-overlay" aria-hidden>
+          <p>Drop files to add them to {p.name}</p>
+        </div>
+      )}
     </div>
   );
 }

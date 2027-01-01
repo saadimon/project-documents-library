@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { api, DOCUMENT_TYPES, paths, uploadFile, type DocumentType, type SaveBody, type SavedDocument, type Suggestion } from "../api";
 import { readsQuickly, useAutofill } from "../autofill";
+import { useFileDrop } from "../fileDrop";
 import { bytes, TYPE_LABELS } from "../format";
 import { invalidateDocuments, useMe } from "../queries";
 import { TagInput } from "./TagInput";
@@ -14,7 +15,9 @@ function ContentInput({
   pasted,
   setPasted,
   file,
-  setFile,
+  setFiles,
+  several,
+  dragging,
   progress,
 }: {
   source: "paste" | "upload";
@@ -22,7 +25,11 @@ function ContentInput({
   pasted: string;
   setPasted: (s: string) => void;
   file: File | null;
-  setFile: (f: File | null) => void;
+  setFiles: (files: File[]) => void;
+  /** Whether picking more than one file is offered. */
+  several: boolean;
+  /** Files are being dragged over the window. */
+  dragging: boolean;
   progress: number | null;
 }) {
   return (
@@ -48,12 +55,9 @@ function ContentInput({
           spellCheck={false}
         />
       ) : (
-        <div className="file-drop">
-          <input
-            type="file"
-            aria-label="Document file"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          />
+        <div className={dragging ? "file-drop file-drop-over" : "file-drop"}>
+          <input type="file" aria-label={several ? "Document files" : "Document file"} multiple={several} onChange={(e) => setFiles([...(e.target.files ?? [])])} />
+          <p className="hint">{several ? "Or drop files anywhere in this window. Several files each become their own document." : "Or drop a file anywhere in this window."}</p>
           {file && (
             <p className="hint">
               {file.name} · {bytes(file.size)}
@@ -79,11 +83,17 @@ export function SaveDocumentDialog({
   onClose,
   project,
   existing,
+  initialFile,
+  onSeveral,
 }: {
   open: boolean;
   onClose: () => void;
   project: string;
   existing?: { slug: string; title: string; type: DocumentType };
+  /** A file to start with, such as one dropped on the page. */
+  initialFile?: File | undefined;
+  /** Called with the files when more than one is picked or dropped: each is its own document, so they need another form. */
+  onSeveral?: (files: File[]) => void;
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -188,6 +198,23 @@ export function SaveDocumentDialog({
       navigate(`/p/${project}/d/${saved.slug}`);
     },
   });
+
+  const pickFiles = (files: File[]) => {
+    if (files.length > 1) {
+      if (!onSeveral || existing) return setNotice("A new version is one file. Pick or drop just the one.");
+      reset();
+      return onSeveral(files);
+    }
+    setNotice(null);
+    setSource("upload");
+    pickFile(files[0] ?? null);
+  };
+  const dragging = useFileDrop(open && !save.isPending, pickFiles);
+  useEffect(() => {
+    if (open && initialFile) pickFiles([initialFile]);
+    // Only when the dialog is opened with a file: pickFiles changes on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialFile]);
 
   const hasContent = source === "paste" ? pasted !== "" : file !== null;
 
@@ -297,7 +324,7 @@ export function SaveDocumentDialog({
             <Field label="Tags">{(id) => <TagInput id={id} value={tags} onChange={setTags} />}</Field>
           </>
         )}
-        <ContentInput source={source} setSource={setSource} pasted={pasted} setPasted={setPasted} file={file} setFile={pickFile} progress={progress} />
+        <ContentInput source={source} setSource={setSource} pasted={pasted} setPasted={setPasted} file={file} setFiles={pickFiles} several={!existing && !!onSeveral} dragging={dragging} progress={progress} />
         {autofill.available.length > 0 && (
           <div className="autofill">
             <Button size="sm" onClick={fill} busy={autofill.running} disabled={source === "paste" ? !pasted.trim() : !file}>

@@ -613,6 +613,54 @@ textarea.input {
   flex-direction: column;
   gap: 8px;
 }
+.file-drop-over {
+  border: 1px dashed var(--accent);
+  background: var(--accent-soft);
+}
+
+/* Shown over a project page while files are dragged across the window */
+.drop-overlay {
+  position: fixed;
+  inset: 12px;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--accent-soft) 88%, transparent);
+  font-weight: 600;
+  pointer-events: none; /* the window takes the drop */
+}
+
+/* The files in the add-several dialog */
+.upload-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.upload-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(90px, 200px) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+}
+.upload-row + .upload-row {
+  border-top: 1px solid var(--border);
+}
+.upload-row-name {
+  overflow-wrap: anywhere;
+}
+.upload-row .upload-progress {
+  margin-top: 0;
+}
+.upload-row-error {
+  color: var(--danger);
+}
 
 /* ---------------------------------------------------------- feedback */
 .error-box {
