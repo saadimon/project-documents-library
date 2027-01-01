@@ -2040,8 +2040,13 @@ a.btn {
 }
 .task-cards {
   list-style: none;
-  margin: 0;
-  padding: 0;
+  /* A long column scrolls by itself, so the other columns and their headings stay in view.
+     The padding, taken back by the margin, keeps a card's focus ring from being cut off. */
+  margin: -4px;
+  padding: 4px;
+  max-height: max(320px, 70vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 8px;
