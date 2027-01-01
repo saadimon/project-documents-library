@@ -24,8 +24,8 @@ function countTasks(tasks: Task[]): TaskProgress {
 
 /**
  * How far a list of tasks has got: one bar split by status, with each count written out beside
- * its colour so nothing is told by colour alone. Deferred tasks count towards the total: they
- * are still owed, only not now.
+ * its colour so nothing is told by colour alone. A deferred task counts as dealt with, like a
+ * done one: someone decided it isn't being worked on, so it no longer holds the list back.
  */
 function ProgressReport({ progress: p, compact }: { progress: TaskProgress; compact?: boolean }) {
   if (!p.total) return null;
@@ -34,10 +34,10 @@ function ProgressReport({ progress: p, compact }: { progress: TaskProgress; comp
     <div className={compact ? "task-report task-report-compact" : "task-report"}>
       {!compact && (
         <p className="task-report-head">
-          <strong>{Math.round((p.done / p.total) * 100)}% done</strong>
+          <strong>{Math.round(((p.done + p.deferred) / p.total) * 100)}% complete</strong>
           <span className="muted">
             {" "}
-            · {p.done} of {pluralize(p.total, "task")}
+            · {p.done} done{p.deferred > 0 && ` and ${p.deferred} deferred`} of {pluralize(p.total, "task")}
           </span>
         </p>
       )}
